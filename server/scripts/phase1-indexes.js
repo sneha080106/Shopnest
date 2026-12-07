@@ -1,6 +1,8 @@
 #!/usr/bin/env node
 /* eslint-disable no-console */
-// Checks (and optionally creates) the MongoDB indexes the payment/order models rely on.
+// Checks (and optionally creates) the MongoDB indexes every model relies on (users' unique email,
+// product slugs, one payment per order, ...). In production Mongoose does NOT build indexes
+// automatically (see utils/autoIndex.js), so this script is how they get created.
 //
 // WHY THIS EXISTS: declaring an index in a Mongoose schema does not guarantee it exists in the
 // database you deployed to. Mongoose only tries to build indexes at startup (autoIndex), failures
@@ -48,8 +50,17 @@ function desiredIndexes(model) {
 
 // Same name AND same behaviour. (A different name for the same keys is treated as "missing" and the
 // later createIndex call would be rejected by MongoDB, which is reported instead of hidden.)
+function sameKeys(existing, wanted) {
+  const textFields = Object.keys(wanted.keys).filter(k => wanted.keys[k] === 'text');
+  if (textFields.length === 0) return stable(existing.key) === stable(wanted.keys);
+  // MongoDB stores a text index's keys as { _fts: 'text', _ftsx: 1 } and keeps the real fields under
+  // `weights`, so compare the set of indexed text fields instead of the raw key document.
+  return existing.key && existing.key._fts === 'text'
+    && stable(Object.keys(existing.weights || {}).sort()) === stable([...textFields].sort());
+}
+
 function sameDefinition(existing, wanted) {
-  return stable(existing.key) === stable(wanted.keys)
+  return sameKeys(existing, wanted)
     && !!existing.unique === !!wanted.options.unique
     && !!existing.sparse === !!wanted.options.sparse
     && stable(existing.partialFilterExpression ?? null) === stable(wanted.options.partialFilterExpression ?? null)
@@ -163,6 +174,17 @@ function parseArgs(argv) {
   return args;
 }
 
+// Every model in ../models, so a new model can't be forgotten (a test checks this against the folder).
+function loadModels() {
+  const fs = require('fs');
+  const path = require('path');
+  const dir = path.join(__dirname, '..', 'models');
+  return fs.readdirSync(dir)
+    .filter(file => file.endsWith('.js'))
+    .sort()
+    .map(file => ({ name: path.basename(file, '.js'), model: require(path.join(dir, file)) }));
+}
+
 async function main(argv) {
   const args = parseArgs(argv);
   if (args.unknown.length > 0) {
@@ -193,11 +215,7 @@ async function main(argv) {
     console.log(`MongoDB ${version}; replica set: ${hello.setName ? hello.setName : 'NO (standalone) - multi-document transactions will not work'}`);
     console.log(args.apply ? 'Mode: APPLY (creates missing indexes only)\n' : 'Mode: CHECK (read-only)\n');
 
-    const models = [
-      { name: 'Order', model: require('../models/Order') },
-      { name: 'Payment', model: require('../models/Payment') },
-      { name: 'WebhookEvent', model: require('../models/WebhookEvent') }
-    ];
+    const models = loadModels();
     const { exitCode } = await run({ models, apply: args.apply });
     console.log(exitCode === 0 ? '\nAll expected indexes are in place.' : '\nSome indexes need attention (see above).');
     return exitCode;
@@ -213,4 +231,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { indexName, desiredIndexes, sameDefinition, planIndexes, duplicatePipeline, run, parseArgs, MANAGED_OPTION_KEYS };
+module.exports = { loadModels, indexName, desiredIndexes, sameDefinition, planIndexes, duplicatePipeline, run, parseArgs, MANAGED_OPTION_KEYS };
