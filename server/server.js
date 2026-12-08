@@ -8,6 +8,7 @@ const connectDB = require('./config/db');
 const { notFound, errorHandler } = require('./middleware/errorHandler');
 const { parseTrustProxy } = require('./utils/trustProxy');
 const { registerProcessHandlers } = require('./utils/logError');
+const { clientUrlWarning } = require('./utils/clientUrl');
 
 const authRoutes = require('./routes/authRoutes');
 const productRoutes = require('./routes/productRoutes');
@@ -87,6 +88,8 @@ async function start() {
   if (process.env.NODE_ENV === 'production' && trustProxy === false) {
     console.warn('[config] TRUST_PROXY is not set. If this app runs behind a reverse proxy (most hosts), set TRUST_PROXY=1 so rate limits apply per user instead of to everyone at once.');
   }
+  const clientUrlProblem = clientUrlWarning(process.env);
+  if (clientUrlProblem) console.warn(clientUrlProblem);
   await connectDB();
   server = app.listen(PORT, () => {
     console.log(`ShopNest server running on port ${PORT} [${process.env.NODE_ENV || 'development'}]`);
