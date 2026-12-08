@@ -335,9 +335,12 @@ cd server && npm start
 Nothing here is hardcoded to a specific host — configure these once you pick providers:
 
 - **Frontend:** any static host (Vercel, Netlify, Cloudflare Pages…). Build command
-  `npm run build`, output directory `client/dist`. Set the API base URL the frontend calls to
-  your deployed backend's URL (currently the dev setup relies on Vite's proxy, which only
-  applies to `npm run dev` — a production build needs the backend URL configured directly).
+  `npm run build`, output directory `client/dist`. If the frontend and backend are on different
+  hosts, set `VITE_API_URL=https://your-backend.example.com` **when building** the client (Vite bakes
+  it into the files, so rebuild after changing it; see `client/.env.example`). Without it the client
+  calls `/api` on its own site, which works with `npm run dev` (Vite's proxy) or when one host serves both.
+  A malformed value, or plain `http://` for a non-local host, fails the build's first page load with a
+  clear message instead of calling the wrong place.
 - **Backend:** any Node host (Render, Railway, Fly.io, a VPS…). Start command `npm start`,
   working directory `server/`. Set all variables from `.env.example` in the host's environment
   config — the app will refuse to start if `JWT_SECRET`/`MONGO_URI` are missing, which is
@@ -348,7 +351,8 @@ Nothing here is hardcoded to a specific host — configure these once you pick p
 - **Email:** a real SMTP provider (Brevo, SES, Postmark…) — the free tier of most of these is
   enough for a small app's order-confirmation volume.
 - **CORS:** set `CLIENT_URL` to the deployed frontend's exact origin — the backend does not
-  accept `*` for authenticated routes.
+  accept `*` for authenticated routes. In production the server logs a warning at startup if
+  `CLIENT_URL` is missing or still points at localhost.
 
 ## Known limitations
 
