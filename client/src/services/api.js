@@ -1,7 +1,8 @@
 import axios from 'axios';
+import { resolveApiBase } from './apiBase';
 
 const api = axios.create({
-  baseURL: '/api'
+  baseURL: resolveApiBase(import.meta.env.VITE_API_URL)
 });
 
 api.interceptors.request.use(config => {
