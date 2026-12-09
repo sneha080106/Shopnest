@@ -12,7 +12,8 @@
     "test": "jest tests/unit",
     "test:integration": "jest tests/integration --runInBand",
     "test:all": "jest --runInBand",
-    "indexes:check": "node scripts/phase1-indexes.js"
+    "indexes:check": "node scripts/phase1-indexes.js",
+    "fix:cod-delivered": "node scripts/fix-cod-delivered.js"
   },
   "dependencies": {
     "bcryptjs": "^2.4.3",
