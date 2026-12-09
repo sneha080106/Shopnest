@@ -292,6 +292,22 @@ node scripts/phase1-indexes.js --apply --confirm-db=<database name>   # create w
 The script only ever creates missing indexes. It never drops one, and it refuses to build a unique index
 over duplicate data (it lists the duplicates instead).
 
+## One-off repair: old Cash on Delivery orders
+
+Before "delivering a Cash on Delivery order settles its payment" was added, such orders could be marked
+Delivered and stay "Pending" forever. New deliveries settle automatically; this repairs the old ones.
+It changes only orders that are Cash on Delivery **and** Delivered **and** still Pending, marking them Paid
+(`paidAt` is set to the order's last-updated time, the closest record of delivery). It starts as a
+read-only dry run:
+
+```bash
+cd server
+npm run fix:cod-delivered                                         # dry run: lists order ids, changes nothing
+node scripts/fix-cod-delivered.js --apply --confirm-db=<database name>   # do it
+```
+
+Running it twice is safe; the second run finds nothing.
+
 ## Seeding the database
 
 ```bash
