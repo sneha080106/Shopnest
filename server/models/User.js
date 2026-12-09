@@ -21,6 +21,9 @@ const userSchema = new mongoose.Schema({
   phone: { type: String, trim: true },
   role: { type: String, enum: ['customer', 'admin'], default: 'customer' },
   addresses: [addressSchema],
+  // Bumped to sign the account out everywhere: every token carries the version it was issued under,
+  // and a token whose version no longer matches is rejected (see middleware/auth.js).
+  tokenVersion: { type: Number, default: 0 },
   // Only a hash of the reset token is ever stored, same principle as the password itself.
   // The raw token is emailed once and never persisted anywhere.
   passwordResetTokenHash: { type: String, select: false },
@@ -43,6 +46,7 @@ userSchema.methods.toSafeObject = function toSafeObject() {
   delete obj.password;
   delete obj.passwordResetTokenHash;
   delete obj.passwordResetExpires;
+  delete obj.tokenVersion;
   return obj;
 };
 
