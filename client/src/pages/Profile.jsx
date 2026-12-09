@@ -1,10 +1,12 @@
 import React, { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
+import { useToast } from '../context/ToastContext';
 
 export default function Profile() {
-  const { user, logout, updateProfile } = useAuth();
+  const { user, logout, logoutAll, updateProfile } = useAuth();
   const navigate = useNavigate();
+  const { showToast } = useToast();
   const [editing, setEditing] = useState(false);
   const [form, setForm] = useState({ name: '', phone: '' });
   const [error, setError] = useState('');
@@ -73,6 +75,16 @@ export default function Profile() {
           style={{ display: 'block', width: '100%', textAlign: 'left', padding: '14px 18px', fontSize: 14, background: 'none', border: 'none', color: 'var(--color-danger)' }}
         >
           Logout
+        </button>
+        <button
+          onClick={async () => {
+            const result = await logoutAll();
+            if (result.success) navigate('/login');
+            else showToast(result.message, 'error');
+          }}
+          style={{ display: 'block', width: '100%', textAlign: 'left', padding: '14px 18px', fontSize: 14, background: 'none', border: 'none', color: 'var(--color-danger)', borderTop: '1px solid var(--color-border)' }}
+        >
+          Log out of all devices
         </button>
       </div>
     </div>
