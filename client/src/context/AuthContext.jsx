@@ -46,6 +46,17 @@ export function AuthProvider({ children }) {
     setUser(null);
   }
 
+  // Ends every session of this account on every device, then clears this browser too.
+  async function logoutAll() {
+    try {
+      await api.post('/auth/logout-all');
+    } catch (err) {
+      return { success: false, message: getErrorMessage(err) };
+    }
+    logout();
+    return { success: true };
+  }
+
   // Used after a successful password reset, which returns a fresh token + user the same way
   // login/register do — reuses that response instead of making the user log in a second time.
   function setSession(token, nextUser) {
@@ -68,7 +79,7 @@ export function AuthProvider({ children }) {
   }
 
   return (
-    <AuthContext.Provider value={{ user, loading, login, register, logout, setSession, updateProfile, updateUserAddresses }}>
+    <AuthContext.Provider value={{ user, loading, login, register, logout, logoutAll, setSession, updateProfile, updateUserAddresses }}>
       {children}
     </AuthContext.Provider>
   );
