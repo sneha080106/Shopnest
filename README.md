@@ -189,6 +189,7 @@ labeled **"DEMO PAYMENT — NO REAL MONEY WILL BE CHARGED."**
 - Customers can edit only their name and phone (`PUT /api/auth/me`). Email, role, password and every other field are refused with a `400`, so a profile request can never promote an account to admin
 - The admin Users page (`GET /api/admin/users`) is read-only and admin-only. It returns only name, email, phone, role, join date and order count (never password hashes or reset tokens), caps page size at 100, and treats the search box as plain text, so characters like `.*` can't act as a pattern
 - Admins manage product categories from the admin Categories tab (add, rename, delete). Renaming updates every product in that category, a category that still has products cannot be deleted, and products can only be saved under a listed category (stored under its official spelling). Shops that already have products get their categories filled in automatically the first time the list is opened
+- Sessions can be revoked. Each login token carries the account's token version; "Log out of all devices" (`POST /api/auth/logout-all`) and a password reset bump it, so every older token stops working immediately. Tokens are pinned to HS256, and a database outage during login checks is reported as a server error, not as an expired session. Tokens still live in `localStorage` and last 7 days (`JWT_EXPIRES_IN`); moving them to an httpOnly cookie is a larger change that is not done
 
 ## Testing
 
