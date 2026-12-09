@@ -37,7 +37,7 @@ const register = asyncHandler(async (req, res, next) => {
   }
 
   const user = await User.create({ name, email, password, phone });
-  const token = generateToken(user._id);
+  const token = generateToken(user._id, user.tokenVersion);
 
   res.status(201).json({ success: true, token, user: user.toSafeObject() });
 });
@@ -56,7 +56,7 @@ const login = asyncHandler(async (req, res, next) => {
     return next(new AppError('Invalid email or password', 401));
   }
 
-  const token = generateToken(user._id);
+  const token = generateToken(user._id, user.tokenVersion);
   res.json({ success: true, token, user: user.toSafeObject() });
 });
 
@@ -106,6 +106,19 @@ const updateMe = asyncHandler(async (req, res, next) => {
   await req.user.save();
 
   res.json({ success: true, user: req.user.toSafeObject() });
+});
+
+// Atomically moves the account to a new token version, which invalidates every token issued before.
+// Returns the new version.
+async function revokeAllSessions(userId) {
+  const updated = await User.findByIdAndUpdate(userId, { $inc: { tokenVersion: 1 } }, { new: true }).select('tokenVersion');
+  return updated ? updated.tokenVersion : 0;
+}
+
+// "Log out of all devices": every token issued so far stops working, including this one.
+const logoutAll = asyncHandler(async (req, res) => {
+  await revokeAllSessions(req.user._id);
+  res.json({ success: true, message: 'You have been logged out of all devices' });
 });
 
 // Always responds the same way whether or not the email is registered, so the endpoint can't
@@ -186,8 +199,11 @@ const resetPassword = asyncHandler(async (req, res, next) => {
   user.passwordResetExpires = undefined;
   await user.save();
 
-  const authToken = generateToken(user._id);
+  // A reset means the old password may have been compromised: sign out every existing session, and
+  // give this browser a token for the new version.
+  const version = await revokeAllSessions(user._id);
+  const authToken = generateToken(user._id, version);
   res.json({ success: true, message: 'Password updated. You are now logged in.', token: authToken, user: user.toSafeObject() });
 });
 
-module.exports = { register, login, getMe, updateMe, forgotPassword, resetPassword, PROFILE_WRITABLE_FIELDS };
+module.exports = { register, login, getMe, updateMe, logoutAll, forgotPassword, resetPassword, revokeAllSessions, PROFILE_WRITABLE_FIELDS };
