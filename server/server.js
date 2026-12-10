@@ -9,6 +9,7 @@ const { notFound, errorHandler } = require('./middleware/errorHandler');
 const { parseTrustProxy } = require('./utils/trustProxy');
 const { registerProcessHandlers } = require('./utils/logError');
 const { clientUrlWarning } = require('./utils/clientUrl');
+const { loadPaymentConfig } = require('./utils/paymentConfig');
 
 const authRoutes = require('./routes/authRoutes');
 const productRoutes = require('./routes/productRoutes');
@@ -41,6 +42,16 @@ try {
   process.exit(1);
 }
 app.set('trust proxy', trustProxy);
+
+// Payment settings (demo payments switch, Razorpay keys) are checked once at startup, so a typo in a
+// setting stops the server here instead of failing at the first customer's checkout.
+try {
+  loadPaymentConfig(process.env).warnings.forEach(w => console.warn(w));
+} catch (err) {
+  if (process.env.NODE_ENV === 'test') throw err;
+  console.error(err.message);
+  process.exit(1);
+}
 
 // helmet's default CSP is tuned for serving HTML from the same origin; this API only ever
 // serves JSON to a separate frontend origin, so the real cross-origin policy is the CORS
