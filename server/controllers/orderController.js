@@ -9,6 +9,7 @@ const { calculateOrderTotals } = require('../utils/pricing');
 const { cartFingerprint } = require('../utils/cartFingerprint');
 const { hasInvalidQuantity } = require('../utils/quantity');
 const { COD_METHOD, ALL_METHODS } = require('../utils/paymentConstants');
+const { loadPaymentConfig } = require('../utils/paymentConfig');
 const AppError = require('../utils/AppError');
 const { customerCanCancel } = require('../utils/orderTransitions');
 const { cancelOrder: cancelOrderAndRestock } = require('../utils/orderCancellation');
@@ -125,6 +126,10 @@ const createOrder = asyncHandler(async (req, res, next) => {
   }
   if (!ALL_METHODS.includes(paymentMethod)) {
     return next(new AppError('Invalid payment method', 400));
+  }
+  // A simulated payment must not turn into an order while demo payments are switched off.
+  if (paymentMethod !== COD_METHOD && !loadPaymentConfig(process.env).demoPaymentsEnabled) {
+    return next(new AppError('Demo payments are not available', 403));
   }
   // transactionId must be a plain string (an object like { $ne: null } must never reach a query).
   if (paymentMethod !== COD_METHOD && (typeof transactionId !== 'string' || transactionId.trim() === '')) {
