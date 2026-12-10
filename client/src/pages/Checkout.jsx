@@ -1,4 +1,4 @@
-import React, { useState, useRef } from 'react';
+import React, { useState, useRef, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import api, { getErrorMessage } from '../services/api';
 import { useAuth } from '../context/AuthContext';
@@ -22,6 +22,20 @@ export default function Checkout() {
   );
   const [addingAddress, setAddingAddress] = useState(user.addresses.length === 0);
   const [paymentMethod, setPaymentMethod] = useState('Demo UPI');
+  // Simulated payments can be switched off on the server (they are off by default in production).
+  // Until the server answers, assume they are available, as before.
+  const [demoEnabled, setDemoEnabled] = useState(true);
+
+  useEffect(() => {
+    api.get('/payment/config')
+      .then(res => {
+        if (res.data.demoPaymentsEnabled === false) {
+          setDemoEnabled(false);
+          setPaymentMethod('Cash on Delivery');
+        }
+      })
+      .catch(() => {});
+  }, []);
   const [upiId, setUpiId] = useState('');
   const [card, setCard] = useState({ name: '', number: '', expiry: '', cvv: '' });
   const [processing, setProcessing] = useState(false);
@@ -164,15 +178,17 @@ export default function Checkout() {
       {step === 2 && (
         <div className="card" style={{ padding: 20 }}>
           <h2 style={{ fontSize: 15, marginBottom: 4 }}>Payment</h2>
+          {demoEnabled && (
           <p style={{
             fontSize: 12, fontWeight: 700, color: 'var(--color-accent-dark)', background: '#fdf3dd',
             display: 'inline-block', padding: '4px 10px', borderRadius: 4, margin: '8px 0 16px'
           }}>
             DEMO PAYMENT — NO REAL MONEY WILL BE CHARGED
           </p>
+          )}
 
           <div style={{ display: 'flex', gap: 10, marginBottom: 18, flexWrap: 'wrap' }}>
-            {['Demo UPI', 'Demo Card', 'Cash on Delivery'].map(method => (
+            {(demoEnabled ? ['Demo UPI', 'Demo Card', 'Cash on Delivery'] : ['Cash on Delivery']).map(method => (
               <button key={method} className={`btn btn-sm ${paymentMethod === method ? 'btn-primary' : 'btn-ghost'}`} onClick={() => setPaymentMethod(method)}>
                 {method}
               </button>
