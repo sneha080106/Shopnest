@@ -254,6 +254,10 @@ cp .env.example .env
 | `JWT_EXPIRES_IN` | Token lifetime (default `7d`) |
 | `EMAIL_HOST` / `EMAIL_PORT` / `EMAIL_USER` / `EMAIL_PASSWORD` / `EMAIL_FROM` | SMTP settings for order confirmation and password-reset emails |
 | `ADMIN_EMAIL` / `ADMIN_PASSWORD` | Credentials for the admin account created by the seed script. `ADMIN_PASSWORD` is **required** outside local development (see "Seeding the database") |
+| `ENABLE_DEMO_PAYMENTS` | `true`/`false`. Turns the simulated "Demo UPI / Demo Card" payments on or off. Default: **on** in development, **off** in production. With it off, the checkout shows only Cash on Delivery and the server refuses demo payments with `403`. Turning it on in production is allowed (for a public demo) but logs a warning |
+| `MONGOOSE_AUTO_INDEX` | `true`/`false`. Whether Mongoose builds indexes at startup. Default: on in development, **off** in production (see "Database indexes") |
+| `RAZORPAY_ENABLED` | `true`/`false` (default `false`). Reserved for real Razorpay payments, which are not built yet: today it only validates the settings below. When `true`, the next three are required |
+| `RAZORPAY_KEY_ID` / `RAZORPAY_KEY_SECRET` / `RAZORPAY_WEBHOOK_SECRET` | Razorpay credentials. The key id must look like `rzp_test_...` or `rzp_live_...`; secrets at least 12 characters, and the webhook secret must differ from the key secret. A `rzp_live_` key is refused unless `NODE_ENV=production`, and demo payments plus Razorpay together are refused in production |
 | `RATE_LIMIT_WINDOW_MINUTES` / `RATE_LIMIT_AUTH_MAX` / `RATE_LIMIT_PAYMENT_MAX` | Optional — override the default rate limits on auth/payment endpoints |
 
 **Never commit your real `.env` file.** `.gitignore` already excludes it.
