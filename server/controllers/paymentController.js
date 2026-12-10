@@ -5,6 +5,7 @@ const Payment = require('../models/Payment');
 const { getOrCreateCart, populateCart } = require('./cartController');
 const { cartFingerprint } = require('../utils/cartFingerprint');
 const { hasInvalidQuantity } = require('../utils/quantity');
+const { loadPaymentConfig, publicPaymentConfig } = require('../utils/paymentConfig');
 const { COD_METHOD, ALL_METHODS, PAYMENT_TTL_MS } = require('../utils/paymentConstants');
 
 // DEMO payment simulator. No real payment gateway is contacted and no money moves.
@@ -58,6 +59,11 @@ function paymentResponse(payment, extra = {}) {
   };
 }
 
+// Public: which payment options the checkout page may show.
+const getPaymentConfig = (req, res) => {
+  res.json({ success: true, ...publicPaymentConfig(loadPaymentConfig(process.env)) });
+};
+
 const simulatePayment = asyncHandler(async (req, res, next) => {
   // Only these fields are read. Anything else the client sends (amount, status, user, ...) is ignored.
   const { method, card, upiId } = req.body;
@@ -67,6 +73,11 @@ const simulatePayment = asyncHandler(async (req, res, next) => {
 
   if (!ALL_METHODS.includes(method)) {
     return next(new AppError('Invalid payment method', 400));
+  }
+
+  // Simulated payments can be switched off (they are off by default in production).
+  if (method !== COD_METHOD && !loadPaymentConfig(process.env).demoPaymentsEnabled) {
+    return next(new AppError('Demo payments are not available', 403));
   }
 
   // Cash on Delivery has no online payment step: no record, nothing to verify later.
@@ -148,4 +159,4 @@ const simulatePayment = asyncHandler(async (req, res, next) => {
   res.json(paymentResponse(payment));
 });
 
-module.exports = { simulatePayment };
+module.exports = { simulatePayment, getPaymentConfig };
