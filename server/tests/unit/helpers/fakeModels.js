@@ -34,6 +34,7 @@ function matches(doc, filter) {
         const operand = cond[op];
         const num = x => (x instanceof Date ? x.getTime() : x);
         if (op === '$gte') return num(value) >= num(operand);
+        if (op === '$lte') return value != null && num(value) <= num(operand);
         if (op === '$gt') return value != null && num(value) > num(operand);
         if (op === '$in') return operand.some(x => String(x) === String(value));
         if (op === '$ne') return operand === null ? value != null : String(value) !== String(operand);
@@ -97,6 +98,10 @@ const Order = {
     if (hooks.failOrderCreate) throw hooks.failOrderCreate;
     if (doc.clientRequestId && store.orders.some(o => o.clientRequestId === doc.clientRequestId)) {
       throw dupError({ clientRequestId: 1 });
+    }
+    // The partial unique index one_awaiting_order_per_user: one unpaid online order per customer.
+    if (doc.orderStatus === 'Awaiting Payment' && store.orders.some(o => o.orderStatus === 'Awaiting Payment' && String(o.user) === String(doc.user))) {
+      throw dupError({ user: 1 });
     }
     if (doc.payment && store.orders.some(o => String(o.payment) === String(doc.payment))) {
       throw dupError({ payment: 1 });
