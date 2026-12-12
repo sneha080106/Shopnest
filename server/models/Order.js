@@ -103,5 +103,12 @@ orderSchema.index(
   { name: 'awaiting_payment_expiry', partialFilterExpression: { orderStatus: AWAITING_PAYMENT_STATUS } }
 );
 
+// At most ONE unpaid online order per customer, enforced by the database itself so two requests racing
+// each other cannot both reserve stock. Partial: it only covers 'Awaiting Payment', so it never
+// limits how many finished orders a customer has.
+orderSchema.index(
+  { user: 1 },
+  { unique: true, name: 'one_awaiting_order_per_user', partialFilterExpression: { orderStatus: AWAITING_PAYMENT_STATUS } }
+);
 
 module.exports = mongoose.model('Order', orderSchema);
