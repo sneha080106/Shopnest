@@ -8,7 +8,8 @@ const orderEmailTemplate = require('../utils/orderEmailTemplate');
 const { calculateOrderTotals } = require('../utils/pricing');
 const { cartFingerprint } = require('../utils/cartFingerprint');
 const { hasInvalidQuantity } = require('../utils/quantity');
-const { COD_METHOD, ALL_METHODS } = require('../utils/paymentConstants');
+const { COD_METHOD, ALL_METHODS, RAZORPAY_METHOD, AWAITING_PAYMENT_STATUS, PAYMENT_TTL_MS } = require('../utils/paymentConstants');
+const { expireAwaitingOrder } = require('../utils/awaitingOrders');
 const { loadPaymentConfig } = require('../utils/paymentConfig');
 const AppError = require('../utils/AppError');
 const { customerCanCancel } = require('../utils/orderTransitions');
@@ -293,6 +294,107 @@ const createOrder = asyncHandler(async (req, res, next) => {
   res.status(201).json({ success: true, order, emailSent: emailResult.sent });
 });
 
+// ---- Online (Razorpay) checkout, step 1: reserve the order --------------------------------------------
+// Creates the order in 'Awaiting Payment' with the stock reserved and a payment deadline. NO payment
+// happens here, nothing is sent to Razorpay, and the cart is NOT emptied (it is emptied when the payment
+// is confirmed, in a later phase). If the payment never comes, the order expires and the stock returns.
+const startOnlineOrder = asyncHandler(async (req, res, next) => {
+  if (!loadPaymentConfig(process.env).razorpay.enabled) {
+    return next(new AppError('Online payments are not available', 403));
+  }
+
+  const { addressId, clientRequestId, expectedTotal } = req.body;
+  if (typeof addressId !== 'string' || !addressId) {
+    return next(new AppError('Address is required', 400));
+  }
+  // Required here (unlike COD): it is what makes a double click or a lost response safe to retry.
+  if (typeof clientRequestId !== 'string' || clientRequestId.length < 8 || clientRequestId.length > 100) {
+    return next(new AppError('Invalid clientRequestId', 400));
+  }
+
+  // A retry of a request that already created the order returns that same order.
+  if (await replayIfOrderExists(res, clientRequestId, req.user._id)) return;
+
+  const user = await User.findById(req.user._id);
+  const address = user.addresses.id(addressId);
+  if (!address) return next(new AppError('Delivery address not found', 404));
+
+  // One unpaid online order at a time: it holds stock, so a customer cannot pile them up. One that is
+  // past its deadline is expired (stock returned) first; one still inside its window must be finished.
+  const open = await Order.findOne({ user: req.user._id, orderStatus: AWAITING_PAYMENT_STATUS });
+  if (open) {
+    if (open.paymentExpiresAt && open.paymentExpiresAt <= new Date()) {
+      await expireAwaitingOrder(open);
+    } else {
+      return res.status(409).json({
+        success: false,
+        message: 'You already have an order waiting for payment. Finish that payment, or wait for it to expire.',
+        pendingOrder: { _id: open._id, orderNumber: open.orderNumber, total: open.total, paymentExpiresAt: open.paymentExpiresAt }
+      });
+    }
+  }
+
+  const cart = await getOrCreateCart(req.user._id);
+  const populated = await populateCart(cart);
+  if (populated.items.length === 0) return next(new AppError('Your cart is empty', 400));
+  if (hasInvalidQuantity(populated.items)) {
+    return next(new AppError('An item in your cart has an invalid quantity. Please review your cart.', 400));
+  }
+
+  const orderItems = populated.items.map(item => ({
+    product: item.product._id,
+    name: item.product.name,
+    image: item.product.images[0],
+    price: item.product.price,
+    mrp: item.product.mrp,
+    quantity: item.quantity,
+    variant: item.variant
+  }));
+  const totals = calculateOrderTotals(orderItems);
+
+  if (typeof expectedTotal === 'number' && expectedTotal !== totals.total) {
+    return res.status(409).json({
+      success: false,
+      message: 'Some items in your cart have changed. Please review your cart before placing the order.',
+      cart: populated
+    });
+  }
+
+  const reserved = await reserveStock(orderItems);
+
+  let order;
+  try {
+    order = await Order.create({
+      orderNumber: generateOrderNumber(),
+      clientRequestId,
+      user: req.user._id,
+      items: orderItems.map(({ mrp, ...rest }) => rest),
+      shippingAddress: {
+        fullName: address.fullName, phone: address.phone, houseNumber: address.houseNumber, street: address.street,
+        city: address.city, state: address.state, pincode: address.pincode, type: address.type
+      },
+      ...totals,
+      paymentMethod: RAZORPAY_METHOD,
+      paymentStatus: 'Pending',
+      orderStatus: AWAITING_PAYMENT_STATUS,
+      paymentExpiresAt: new Date(Date.now() + PAYMENT_TTL_MS)
+    });
+  } catch (err) {
+    await rollbackReservedStock(reserved);
+    if (err.code === 11000 && err.keyPattern?.clientRequestId) {
+      if (await replayIfOrderExists(res, clientRequestId, req.user._id)) return;
+    }
+    // Two requests raced past the check above: the unique index allows only one open order per customer.
+    if (err.code === 11000 && err.keyPattern?.user) {
+      return next(new AppError('You already have an order waiting for payment. Finish that payment, or wait for it to expire.', 409));
+    }
+    throw err;
+  }
+
+  console.log(`[order] Reserved ${order.orderNumber} for user ${req.user._id} — total ₹${order.total}, awaiting online payment until ${order.paymentExpiresAt.toISOString()}`);
+  res.status(201).json({ success: true, order, expiresAt: order.paymentExpiresAt });
+});
+
 const getMyOrders = asyncHandler(async (req, res) => {
   const orders = await Order.find({ user: req.user._id }).sort({ createdAt: -1 });
   res.json({ success: true, orders });
@@ -325,4 +427,4 @@ const cancelMyOrder = asyncHandler(async (req, res, next) => {
   });
 });
 
-module.exports = { createOrder, getMyOrders, getOrderById, cancelMyOrder };
+module.exports = { createOrder, startOnlineOrder, getMyOrders, getOrderById, cancelMyOrder };
