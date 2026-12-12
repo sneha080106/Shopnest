@@ -123,6 +123,23 @@ bugs live.
    if SMTP isn't configured or fails, so a broken mail server can't turn a successful order into
    a failed one. The order success page tells the user honestly whether the email went out.
 
+## Online (Razorpay) checkout: reserving the order
+
+Real card/UPI payments are being built in phases. So far (all behind `RAZORPAY_ENABLED=true`, off by default):
+`POST /api/orders/online` creates the order in **Awaiting Payment** status with the stock **reserved** and a
+15-minute payment deadline. It collects no money, calls no payment provider and does not empty the cart.
+
+- The total is calculated on the server from the cart; nothing in the request can set price, status or payment fields.
+- `clientRequestId` is required, so a double click or a lost response returns the same order instead of reserving twice.
+- A customer can have **one** unpaid online order at a time (enforced by a unique database index, so two simultaneous
+  requests cannot both reserve stock). A second attempt gets a `409` naming the pending order.
+- An order whose deadline passed is expired (status `Expired`, stock returned exactly once) before a new one is made.
+  The customer can also cancel an unpaid order, which returns the stock too.
+- Until the later phases exist (Razorpay order, payment confirmation, an automatic expiry job), do **not** enable
+  `RAZORPAY_ENABLED` on a real shop: an order that is never paid would hold its stock until the customer next
+  checks out or cancels. After upgrading, run `npm run indexes:check` to create the new index.
+
+
 ## Order status rules and cancellation
 
 - Statuses only move forward: Placed → Confirmed → Packed → Shipped → Out for Delivery → Delivered.
