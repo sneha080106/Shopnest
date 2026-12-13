@@ -45,6 +45,19 @@ function createRazorpayClient({ keyId, keySecret, fetchImpl = globalThis.fetch, 
         throw new AppError('Payment gateway returned an unexpected response', 502);
       }
       return order;
+    },
+
+    // Reads one payment back from Razorpay. The browser's word is never enough: the server asks the
+    // gateway what really happened (status, amount, which order) before marking anything paid.
+    async fetchPayment(paymentId) {
+      if (typeof paymentId !== 'string' || !/^pay_[A-Za-z0-9]{1,60}$/.test(paymentId)) {
+        throw new AppError('Invalid payment id', 400);
+      }
+      const payment = await request('GET', `/payments/${paymentId}`);
+      if (!payment || payment.id !== paymentId) {
+        throw new AppError('Payment gateway returned an unexpected response', 502);
+      }
+      return payment;
     }
   };
 }
