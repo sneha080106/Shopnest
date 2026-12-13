@@ -59,7 +59,9 @@ export function StatusBadge({ status }) {
     Shipped: ['#e8eef3', '#123c5c'],
     'Out for Delivery': ['#e8eef3', '#123c5c'],
     Delivered: ['#e7f5ee', '#1f8a57'],
-    Cancelled: ['#fbeae8', '#c0392b']
+    Cancelled: ['#fbeae8', '#c0392b'],
+    'Awaiting Payment': ['#fdf3dd', '#b17f03'],
+    Expired: ['#eee', '#555']
   };
   const [bg, fg] = colors[status] || ['#eee', '#333'];
   return (
