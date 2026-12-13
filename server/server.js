@@ -18,6 +18,7 @@ const cartRoutes = require('./routes/cartRoutes');
 const addressRoutes = require('./routes/addressRoutes');
 const orderRoutes = require('./routes/orderRoutes');
 const paymentRoutes = require('./routes/paymentRoutes');
+const webhookRoutes = require('./routes/webhookRoutes');
 const adminRoutes = require('./routes/adminRoutes');
 
 // Fail loudly at startup rather than limping along without a secret and producing confusing
@@ -63,6 +64,9 @@ app.use(cors({
   credentials: true,
   methods: ['GET', 'POST', 'PUT', 'DELETE']
 }));
+// The Razorpay webhook must see the EXACT bytes Razorpay signed, so it is mounted before the JSON
+// parser (which would re-serialise the body and break the signature). It has its own raw parser.
+app.use('/api/payment/razorpay/webhook', webhookRoutes);
 app.use(express.json({ limit: '2mb' }));
 if (process.env.NODE_ENV !== 'test') {
   app.use(morgan('dev'));
