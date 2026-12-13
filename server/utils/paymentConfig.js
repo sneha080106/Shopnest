@@ -81,7 +81,7 @@ function loadPaymentConfig(env = process.env) {
 
 // What the browser may know. The key id is public by design; the secrets never leave the server.
 function publicPaymentConfig(config) {
-  return { demoPaymentsEnabled: config.demoPaymentsEnabled };
+  return { demoPaymentsEnabled: config.demoPaymentsEnabled, razorpayEnabled: config.razorpay.enabled };
 }
 
 module.exports = { loadPaymentConfig, publicPaymentConfig, KEY_ID_PATTERN, MIN_SECRET_LENGTH };
