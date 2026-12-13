@@ -152,6 +152,21 @@ Real card/UPI payments are being built in phases. So far (all behind `RAZORPAY_E
 - Nothing is marked paid here. That happens only after signature verification / webhook (later phases).
 - Tested with an injected fake gateway. The real Razorpay API has not been called from this code yet; try it once with **test** keys.
 
+### Online (Razorpay) checkout: verifying the payment
+
+`POST /api/payment/razorpay/verify` with `{ orderId, razorpay_order_id, razorpay_payment_id, razorpay_signature }` (the three `razorpay_*` values are what Checkout hands the browser after payment).
+
+1. The payment record must belong to the logged-in user, that order and that gateway order.
+2. The signature is checked: HMAC-SHA256 of `order_id|payment_id` with the key **secret**, constant-time comparison.
+3. The server then asks Razorpay for the payment (`GET /payments/:id`). Only status `captured`, for exactly the expected amount in paise, in INR, on the expected gateway order, counts as paid.
+4. The order moves `Awaiting Payment -> Placed`, payment status `Paid`, linked to the Payment; the cart is emptied and the confirmation email is sent (both best effort).
+
+Responses: `200 paid`, `202 pending` (authorized / not captured yet), `409` for a failed payment, or `409 review` when money arrived but the order cannot be completed.
+
+A payment that cannot be honoured is **never silently accepted or dropped**. It is stored with `needsReview: true` and a `reviewReason`: `gateway_mismatch` (wrong amount/currency/order), `paid_after_order_closed` (order already expired or cancelled; money is recorded as Captured and still needs a refund), or `second_capture` (another payment already paid this order). Verifying twice, or two requests at once, pays the order only once. The same finalizer will be reused by the webhook phase.
+
+Not yet built: webhooks, automatic refunds, the expiry job. Tested with a fake gateway, not the real Razorpay API.
+
 ## Order status rules and cancellation
 
 - Statuses only move forward: Placed → Confirmed → Packed → Shipped → Out for Delivery → Delivered.
