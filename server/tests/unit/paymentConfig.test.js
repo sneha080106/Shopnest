@@ -107,9 +107,9 @@ describe('Razorpay settings', () => {
 });
 
 describe('what the browser may see', () => {
-  test('only whether demo payments are on: never keys, secrets or warnings', () => {
+  test('only whether demo / Razorpay payments are on: never keys, secrets or warnings', () => {
     const shown = publicPaymentConfig(loadPaymentConfig(razorpayEnv()));
-    expect(shown).toEqual({ demoPaymentsEnabled: true });
+    expect(shown).toEqual({ demoPaymentsEnabled: true, razorpayEnabled: true });
     expect(JSON.stringify(shown)).not.toMatch(/secret|rzp_|webhook/i);
   });
 });
@@ -180,9 +180,11 @@ describe('the switch really blocks demo payments', () => {
     const { payment } = loadControllers();
     const ask = () => { const res = { json: jest.fn() }; payment.getPaymentConfig({}, res); return res.json.mock.calls[0][0]; };
     process.env.ENABLE_DEMO_PAYMENTS = 'false';
-    expect(ask()).toEqual({ success: true, demoPaymentsEnabled: false });
+    expect(ask()).toEqual({ success: true, demoPaymentsEnabled: false, razorpayEnabled: false });
     process.env.ENABLE_DEMO_PAYMENTS = 'true';
-    expect(ask()).toEqual({ success: true, demoPaymentsEnabled: true });
+    expect(ask()).toEqual({ success: true, demoPaymentsEnabled: true, razorpayEnabled: false });
+    Object.assign(process.env, { RAZORPAY_ENABLED: 'true', RAZORPAY_KEY_ID: 'rzp_test_AbCdEf123456', RAZORPAY_KEY_SECRET: 'secretsecretsecret1', RAZORPAY_WEBHOOK_SECRET: 'webhooksecret-abcdef' });
+    expect(ask()).toEqual({ success: true, demoPaymentsEnabled: true, razorpayEnabled: true });
   });
 
   test('the config route is public (no login) and GET only', () => {
