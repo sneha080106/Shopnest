@@ -7,8 +7,11 @@ import { useToast } from '../context/ToastContext';
 import AddressForm from '../components/AddressForm';
 import { inr } from '../components/PriceBlock';
 import EmptyState from '../components/EmptyState';
+import { payWithRazorpay } from '../services/razorpayCheckout';
 
 const STEPS = ['Address', 'Summary', 'Payment'];
+const ONLINE = 'Razorpay';
+const METHOD_LABELS = { Razorpay: 'Pay Online (UPI / Card / Netbanking)' };
 
 export default function Checkout() {
   const { user, updateUserAddresses } = useAuth();
@@ -25,14 +28,22 @@ export default function Checkout() {
   // Simulated payments can be switched off on the server (they are off by default in production).
   // Until the server answers, assume they are available, as before.
   const [demoEnabled, setDemoEnabled] = useState(true);
+  // Real online payments (Razorpay): only offered when the server says they are enabled.
+  const [onlineEnabled, setOnlineEnabled] = useState(false);
+  // An unpaid online order that is holding stock for this customer (from a closed/abandoned payment window).
+  const [pendingOrder, setPendingOrder] = useState(null);
+  // Set when the customer paid but we could not confirm it with our server (network error).
+  const [unconfirmed, setUnconfirmed] = useState(null);
 
   useEffect(() => {
     api.get('/payment/config')
       .then(res => {
-        if (res.data.demoPaymentsEnabled === false) {
-          setDemoEnabled(false);
-          setPaymentMethod('Cash on Delivery');
-        }
+        const demo = res.data.demoPaymentsEnabled !== false;
+        const online = res.data.razorpayEnabled === true;
+        setDemoEnabled(demo);
+        setOnlineEnabled(online);
+        if (online) setPaymentMethod(ONLINE);
+        else if (!demo) setPaymentMethod('Cash on Delivery');
       })
       .catch(() => {});
   }, []);
@@ -65,11 +76,86 @@ export default function Checkout() {
     }
   }
 
-  async function placeOrder() {
+  function newAttempt() {
+    clientRequestIdRef.current = crypto.randomUUID();
+    setPendingOrder(null);
+  }
+
+  // Asks our server to confirm the payment Razorpay just reported. Only a 200 means paid.
+  async function confirmPayment(orderId, response) {
+    try {
+      const res = await api.post('/payment/razorpay/verify', { orderId, ...response });
+      setUnconfirmed(null);
+      if (res.status === 202) {
+        showToast('Payment received. We are confirming it - check My Orders in a minute.');
+        await refreshCart();
+        navigate(`/orders/${orderId}`);
+        return;
+      }
+      await refreshCart();
+      navigate(`/order-success/${orderId}`, { state: { emailSent: res.data.order?.emailSent } });
+    } catch (err) {
+      if (err.response) {
+        setUnconfirmed(null);
+        setPendingOrder(null);
+        setError(getErrorMessage(err));
+        if (err.response.status !== 409) newAttempt();
+      } else {
+        // No answer from our server: the money may have been taken, so keep the proof and let them retry.
+        setUnconfirmed({ orderId, response });
+        setError('Your payment went through but we could not confirm it yet. Please press "Confirm payment" - you will not be charged again.');
+      }
+    }
+  }
+
+  async function payOnline(resume) {
+    let order = resume;
+    if (!order) {
+      const res = await api.post('/orders/online', {
+        addressId: selectedAddressId,
+        clientRequestId: clientRequestIdRef.current,
+        expectedTotal: cart.total
+      });
+      order = res.data.order;
+    }
+    const gateway = await api.post('/payment/razorpay/order', { orderId: order._id });
+    const address = user.addresses.find(a => a._id === selectedAddressId);
+    const result = await payWithRazorpay({
+      order: gateway.data,
+      prefill: { name: user.name, email: user.email, contact: address?.phone }
+    });
+    if (result.status === 'paid') {
+      await confirmPayment(order._id, result.response);
+    } else {
+      // Not paid. The order keeps the stock for a few minutes, so the customer can simply try again.
+      setPendingOrder({ _id: order._id, orderNumber: order.orderNumber, total: order.total, paymentExpiresAt: order.paymentExpiresAt });
+      setError(result.status === 'failed' ? result.message : 'Payment was not completed. You can try again.');
+    }
+  }
+
+  async function cancelPending() {
+    if (processing || !pendingOrder) return;
+    setProcessing(true);
+    try {
+      await api.put(`/orders/${pendingOrder._id}/cancel`);
+      newAttempt();
+      setError('');
+    } catch (err) {
+      setError(getErrorMessage(err));
+    } finally {
+      setProcessing(false);
+    }
+  }
+
+  async function placeOrder(resume) {
     if (processing) return; // guards against a fast double-click/double-tap slipping past disabled state
     setError('');
     setProcessing(true);
     try {
+      if (paymentMethod === ONLINE) {
+        await payOnline(resume);
+        return;
+      }
       let transactionId;
       if (paymentMethod !== 'Cash on Delivery') {
         const payRes = await api.post('/payment/demo', {
@@ -91,7 +177,14 @@ export default function Checkout() {
       await refreshCart();
       navigate(`/order-success/${orderRes.data.order._id}`, { state: { emailSent: orderRes.data.emailSent } });
     } catch (err) {
-      if (err.response?.status === 409) {
+      if (paymentMethod === ONLINE && err.response?.data?.pendingOrder) {
+        setPendingOrder(err.response.data.pendingOrder);
+        setError(getErrorMessage(err));
+      } else if (paymentMethod === ONLINE && [409, 410].includes(err.response?.status) && err.config?.url?.includes('/payment/razorpay/order')) {
+        // The order closed (expired / cancelled) while the customer was away: start a fresh attempt.
+        newAttempt();
+        setError(getErrorMessage(err));
+      } else if (err.response?.status === 409) {
         // Prices/stock moved under us since the cart was last shown — refresh it and send the
         // user back to review rather than silently placing an order at the wrong total.
         await refreshCart();
@@ -188,9 +281,9 @@ export default function Checkout() {
           )}
 
           <div style={{ display: 'flex', gap: 10, marginBottom: 18, flexWrap: 'wrap' }}>
-            {(demoEnabled ? ['Demo UPI', 'Demo Card', 'Cash on Delivery'] : ['Cash on Delivery']).map(method => (
-              <button key={method} className={`btn btn-sm ${paymentMethod === method ? 'btn-primary' : 'btn-ghost'}`} onClick={() => setPaymentMethod(method)}>
-                {method}
+            {[...(onlineEnabled ? [ONLINE] : []), ...(demoEnabled ? ['Demo UPI', 'Demo Card'] : []), 'Cash on Delivery'].map(method => (
+              <button key={method} className={`btn btn-sm ${paymentMethod === method ? 'btn-primary' : 'btn-ghost'}`} onClick={() => setPaymentMethod(method)} disabled={processing}>
+                {METHOD_LABELS[method] || method}
               </button>
             ))}
           </div>
@@ -226,6 +319,25 @@ export default function Checkout() {
             </div>
           )}
 
+          {paymentMethod === ONLINE && (
+            <p style={{ fontSize: 13, color: 'var(--color-ink-soft)', marginBottom: 10 }}>
+              You will pay securely in Razorpay's window. Your items are held for 15 minutes while you pay.
+            </p>
+          )}
+
+          {pendingOrder && (
+            <div className="card" style={{ padding: 14, marginTop: 12 }}>
+              <p style={{ fontSize: 13, marginBottom: 10 }}>
+                Unpaid order <strong>#{pendingOrder.orderNumber}</strong> ({inr(pendingOrder.total)}) is holding your items
+                until {new Date(pendingOrder.paymentExpiresAt).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' })}.
+              </p>
+              <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
+                <button className="btn btn-accent btn-sm" onClick={() => placeOrder(pendingOrder)} disabled={processing}>Pay for this order</button>
+                <button className="btn btn-ghost btn-sm" onClick={cancelPending} disabled={processing}>Cancel it</button>
+              </div>
+            </div>
+          )}
+
           {paymentMethod === 'Cash on Delivery' && (
             <p style={{ fontSize: 13, color: 'var(--color-ink-soft)', marginBottom: 10 }}>Pay in cash when your order is delivered.</p>
           )}
@@ -234,9 +346,16 @@ export default function Checkout() {
 
           <div style={{ display: 'flex', gap: 10, marginTop: 18 }}>
             <button className="btn btn-ghost" onClick={() => setStep(1)} disabled={processing}>Back</button>
-            <button className="btn btn-accent" onClick={placeOrder} disabled={processing}>
-              {processing ? 'Processing payment…' : `Pay & Place Order · ${inr(cart.total)}`}
-            </button>
+            {unconfirmed ? (
+              <button className="btn btn-accent" disabled={processing} onClick={async () => {
+                setProcessing(true); setError('');
+                try { await confirmPayment(unconfirmed.orderId, unconfirmed.response); } finally { setProcessing(false); }
+              }}>{processing ? 'Confirming…' : 'Confirm payment'}</button>
+            ) : (
+              <button className="btn btn-accent" onClick={() => placeOrder()} disabled={processing || !!pendingOrder}>
+                {processing ? 'Processing payment…' : paymentMethod === ONLINE ? `Pay Online · ${inr(cart.total)}` : `Pay & Place Order · ${inr(cart.total)}`}
+              </button>
+            )}
           </div>
         </div>
       )}
