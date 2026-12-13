@@ -13,13 +13,15 @@ const { calculateOrderTotals } = require('../../../utils/pricing');
 let seq = 0;
 const newId = () => `aaaaaaaaaaaa${String(++seq).padStart(12, "0")}`; // 24 hex chars, like an ObjectId
 
-const store = { products: [], orders: [], payments: [], users: [], carts: [] };
-const hooks = { failOrderCreate: null };
+const store = { products: [], orders: [], payments: [], users: [], carts: [], webhookEvents: [] };
+const hooks = { failOrderCreate: null, failWebhookCreate: null, failWebhookUpdate: null };
 
 function reset() {
   seq = 0;
   Object.keys(store).forEach(k => { store[k].length = 0; });
   hooks.failOrderCreate = null;
+  hooks.failWebhookCreate = null;
+  hooks.failWebhookUpdate = null;
 }
 
 function matches(doc, filter) {
@@ -151,6 +153,29 @@ const Payment = {
   }
 };
 
+const WebhookEvent = {
+  create: async doc => {
+    if (hooks.failWebhookCreate) throw hooks.failWebhookCreate;
+    if (store.webhookEvents.some(e => e.provider === doc.provider && e.eventId === doc.eventId)) throw dupError({ provider: 1, eventId: 1 });
+    const row = { _id: newId(), status: 'received', deliveries: 1, ...doc };
+    store.webhookEvents.push(row);
+    return copy(row);
+  },
+  findOne: async filter => copy(store.webhookEvents.find(d => matches(d, filter))),
+  findOneAndUpdate: async (filter, update) => {
+    const doc = store.webhookEvents.find(d => matches(d, filter));
+    if (!doc) return null;
+    applyUpdate(doc, update);
+    return copy(doc);
+  },
+  updateOne: async (filter, update) => {
+    if (hooks.failWebhookUpdate) throw hooks.failWebhookUpdate;
+    const doc = store.webhookEvents.find(d => matches(d, filter));
+    if (doc) applyUpdate(doc, update);
+    return { matchedCount: doc ? 1 : 0 };
+  }
+};
+
 const User = {
   findById: async id => store.users.find(u => u._id === String(id)) || null
 };
@@ -243,4 +268,4 @@ function setCart(userId, lines) {
   return cart;
 }
 
-module.exports = { store, hooks, reset, Product, Order, Payment, User, Cart, cartController, seedProduct, seedUser, setCart };
+module.exports = { store, hooks, reset, Product, Order, Payment, WebhookEvent, User, Cart, cartController, seedProduct, seedUser, setCart };
