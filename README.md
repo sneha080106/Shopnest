@@ -140,6 +140,18 @@ Real card/UPI payments are being built in phases. So far (all behind `RAZORPAY_E
   checks out or cancels. After upgrading, run `npm run indexes:check` to create the new index.
 
 
+### Online (Razorpay) checkout: creating the gateway order
+
+`POST /api/payment/razorpay/order` with `{ "orderId": "<id from POST /api/orders/online>" }` (login required, rate limited, only when `RAZORPAY_ENABLED=true`).
+
+- The amount is the **stored order total** converted to integer paise on the server. Nothing about money is read from the request.
+- The server calls Razorpay's Orders API (Node's built-in `fetch`, no SDK, 10 s timeout) and stores one `Payment` record (`provider: razorpay`, status `Created`, `gatewayOrderId`, `gatewayAmountPaise`).
+- A retry (refresh, double click) returns the same gateway order. The database allows only one open Razorpay payment per order.
+- If the order's payment window has closed, the order is expired, its stock is returned, and the endpoint answers `410`.
+- The response contains the public key id, the Razorpay order id, amount and currency. The key secret is never sent to the browser or logged.
+- Nothing is marked paid here. That happens only after signature verification / webhook (later phases).
+- Tested with an injected fake gateway. The real Razorpay API has not been called from this code yet; try it once with **test** keys.
+
 ## Order status rules and cancellation
 
 - Statuses only move forward: Placed → Confirmed → Packed → Shipped → Out for Delivery → Delivered.
