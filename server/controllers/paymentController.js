@@ -6,6 +6,7 @@ const { getOrCreateCart, populateCart } = require('./cartController');
 const { cartFingerprint } = require('../utils/cartFingerprint');
 const { hasInvalidQuantity } = require('../utils/quantity');
 const { loadPaymentConfig, publicPaymentConfig } = require('../utils/paymentConfig');
+const { createGatewayOrder, checkoutPayload } = require('../utils/razorpayOrders');
 const { COD_METHOD, ALL_METHODS, PAYMENT_TTL_MS } = require('../utils/paymentConstants');
 
 // DEMO payment simulator. No real payment gateway is contacted and no money moves.
@@ -159,4 +160,18 @@ const simulatePayment = asyncHandler(async (req, res, next) => {
   res.json(paymentResponse(payment));
 });
 
-module.exports = { simulatePayment, getPaymentConfig };
+// POST /api/payment/razorpay/order  { orderId }
+// Creates (or returns the existing) Razorpay order for the caller's own Awaiting Payment order. The
+// amount comes from the stored order total - nothing about money is read from the request.
+const createRazorpayOrder = asyncHandler(async (req, res, next) => {
+  const { razorpay } = loadPaymentConfig(process.env);
+  if (!razorpay.enabled) return next(new AppError('Online payments are not available', 403));
+  const { orderId } = req.body;
+  if (typeof orderId !== 'string' || !/^[0-9a-fA-F]{24}$/.test(orderId)) {
+    return next(new AppError('Invalid orderId', 400));
+  }
+  const { payment, order, created } = await createGatewayOrder({ orderId, userId: req.user._id, razorpayConfig: razorpay });
+  res.status(created ? 201 : 200).json({ success: true, ...checkoutPayload(payment, order, razorpay.keyId) });
+});
+
+module.exports = { simulatePayment, getPaymentConfig, createRazorpayOrder };
