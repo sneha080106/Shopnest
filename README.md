@@ -180,6 +180,17 @@ If the window is closed or the payment fails, the order keeps the stock until it
 
 The client has no automated tests; the server side is covered by the unit tests. Try the whole flow once by hand with Razorpay **test** keys (test card/UPI from Razorpay's docs) before enabling it for real.
 
+### Online (Razorpay) checkout: webhooks
+
+`POST /api/payment/razorpay/webhook` lets Razorpay tell the server what happened even if the customer closes the browser. In the Razorpay dashboard (Settings -> Webhooks) add `https://<your-api-host>/api/payment/razorpay/webhook`, set a webhook secret (this is `RAZORPAY_WEBHOOK_SECRET`, different from the key secret) and tick `payment.captured`, `order.paid`, `payment.authorized` and `payment.failed`.
+
+- The route is mounted **before** the JSON parser and reads the raw bytes: the `X-Razorpay-Signature` (HMAC-SHA256 of the raw body, webhook secret, constant-time compare) is checked first. Unsigned or malformed requests get `400` and touch nothing.
+- Every event id is stored once (`WebhookEvent`, unique index). A repeated delivery answers `200 duplicate` without acting again. Only ids, a hash and a status code are kept, never the payload (it holds emails and phone numbers).
+- `payment.captured` / `order.paid` use the same idempotent finalizer as the browser verify endpoint, so the browser and the webhook racing still pay the order exactly once. `payment.authorized` and `payment.failed` only update the payment record; nothing is paid by them.
+- An unexpected failure answers `500` so Razorpay retries (it retries for about 24 hours). Events for unknown orders, unknown event types and malformed payloads are acknowledged with `200` and stored as `ignored`.
+- If a worker crashes mid-event, the claim goes stale after 2 minutes and the next delivery takes it over.
+- Local testing needs a public URL (a tunnel such as ngrok) pointed at your local server. Not tested against the real Razorpay yet.
+
 ## Order status rules and cancellation
 
 - Statuses only move forward: Placed → Confirmed → Packed → Shipped → Out for Delivery → Delivered.
