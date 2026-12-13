@@ -42,7 +42,7 @@ export default function OrderDetails() {
 
   if (!order) return <Loader label="Loading order…" />;
 
-  const isCancelled = order.orderStatus === 'Cancelled';
+  const isCancelled = ['Cancelled', 'Expired', 'Awaiting Payment'].includes(order.orderStatus); // no shipping progress to show
   const currentIdx = PROGRESS_STEPS.indexOf(order.orderStatus);
 
   return (
