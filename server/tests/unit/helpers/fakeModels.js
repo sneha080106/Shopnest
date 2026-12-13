@@ -37,6 +37,7 @@ function matches(doc, filter) {
         if (op === '$lte') return value != null && num(value) <= num(operand);
         if (op === '$gt') return value != null && num(value) > num(operand);
         if (op === '$in') return operand.some(x => String(x) === String(value));
+        if (op === '$nin') return !operand.some(x => String(x) === String(value));
         if (op === '$ne') return operand === null ? value != null : String(value) !== String(operand);
         throw new Error(`fakeModels: unsupported operator ${op}`);
       });
@@ -136,6 +137,10 @@ const Payment = {
   findOneAndUpdate: async (filter, update) => {
     const doc = store.payments.find(d => matches(d, filter));
     if (!doc) return null;
+    const next = { ...doc }; applyUpdate(next, update);
+    // The unique indexes: one Captured payment per order, and one document per gatewayPaymentId.
+    if (next.status === 'Captured' && store.payments.some(p => p !== doc && p.provider === 'razorpay' && String(p.order) === String(next.order) && p.status === 'Captured')) throw dupError({ order: 1 });
+    if (next.gatewayPaymentId && store.payments.some(p => p !== doc && p.gatewayPaymentId === next.gatewayPaymentId)) throw dupError({ gatewayPaymentId: 1 });
     applyUpdate(doc, update);
     return copy(doc);
   },
