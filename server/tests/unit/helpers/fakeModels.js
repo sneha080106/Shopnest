@@ -11,7 +11,7 @@
 const { calculateOrderTotals } = require('../../../utils/pricing');
 
 let seq = 0;
-const newId = () => `id${++seq}`;
+const newId = () => `aaaaaaaaaaaa${String(++seq).padStart(12, "0")}`; // 24 hex chars, like an ObjectId
 
 const store = { products: [], orders: [], payments: [], users: [], carts: [] };
 const hooks = { failOrderCreate: null };
@@ -119,6 +119,12 @@ const Order = {
 const Payment = {
   create: async doc => {
     if (store.payments.some(p => p.reference === doc.reference)) throw dupError({ reference: 1 });
+    if (doc.gatewayOrderId && store.payments.some(p => p.gatewayOrderId === doc.gatewayOrderId)) throw dupError({ gatewayOrderId: 1 });
+    // The partial unique index one_open_razorpay_payment_per_order.
+    if (doc.provider === 'razorpay' && ['Created', 'Attempted', 'Authorized'].includes(doc.status)
+      && store.payments.some(p => p.provider === 'razorpay' && String(p.order) === String(doc.order) && ['Created', 'Attempted', 'Authorized'].includes(p.status))) {
+      throw dupError({ order: 1 });
+    }
     const payment = {
       _id: newId(), order: null, currency: 'INR', provider: 'demo', simulated: true,
       createdAt: new Date(), ...doc
