@@ -5,7 +5,7 @@ const { WEBHOOK_PROVIDERS, WEBHOOK_EVENT_STATUSES, WEBHOOK_EVENT_RETENTION_SECON
 // than once (retries, redeliveries), so the unique (provider, eventId) index below is what makes
 // "have I already handled this?" a database guarantee instead of a check-then-act race.
 //
-// Intended use (Phase 5, not implemented yet): insert a row when an event arrives. A duplicate-key
+// Used by controllers/webhookController.js: insert a row when an event arrives. A duplicate-key
 // error means it was already received; look at `status` to decide whether to skip it ('processed' /
 // 'ignored') or retry it ('failed'). Handlers must still be idempotent, because "received" can be
 // followed by a crash before "processed".
@@ -28,6 +28,9 @@ const webhookEventSchema = new mongoose.Schema({
   // When the gateway says the event happened (not when we received it).
   eventCreatedAt: { type: Date },
   receivedAt: { type: Date, required: true, default: Date.now },
+  // When a worker took the event ('processing'). A claim older than a couple of minutes is treated as
+  // abandoned (the worker crashed) so a redelivery can pick the event up again.
+  claimedAt: { type: Date },
   processedAt: { type: Date },
   // Static code only (e.g. 'amount_mismatch'); never an error message that could echo request data.
   errorCode: { type: String }
