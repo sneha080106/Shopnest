@@ -167,6 +167,19 @@ A payment that cannot be honoured is **never silently accepted or dropped**. It 
 
 Not yet built: webhooks, automatic refunds, the expiry job. Tested with a fake gateway, not the real Razorpay API.
 
+### Online (Razorpay) checkout: the Checkout page
+
+When `RAZORPAY_ENABLED=true`, `GET /api/payment/config` also reports `razorpayEnabled: true` (a flag only, never keys) and the Checkout payment step offers **Pay Online**. The flow:
+
+1. `POST /api/orders/online` reserves the order and its stock for 15 minutes.
+2. `POST /api/payment/razorpay/order` creates the gateway order.
+3. Razorpay's Checkout window (loaded from `checkout.razorpay.com`) opens.
+4. On success the browser sends the result to `POST /api/payment/razorpay/verify`. Only the server's `200` leads to the success page.
+
+If the window is closed or the payment fails, the order keeps the stock until it expires, and the page offers **Pay for this order** or **Cancel it**. If the payment succeeded but our server could not be reached, the page keeps the proof and shows **Confirm payment** (no second charge). My Orders shows `Awaiting Payment` and `Expired` badges.
+
+The client has no automated tests; the server side is covered by the unit tests. Try the whole flow once by hand with Razorpay **test** keys (test card/UPI from Razorpay's docs) before enabling it for real.
+
 ## Order status rules and cancellation
 
 - Statuses only move forward: Placed → Confirmed → Packed → Shipped → Out for Delivery → Delivered.
