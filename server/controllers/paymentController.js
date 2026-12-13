@@ -7,6 +7,9 @@ const { cartFingerprint } = require('../utils/cartFingerprint');
 const { hasInvalidQuantity } = require('../utils/quantity');
 const { loadPaymentConfig, publicPaymentConfig } = require('../utils/paymentConfig');
 const { createGatewayOrder, checkoutPayload } = require('../utils/razorpayOrders');
+const { createRazorpayClient } = require('../utils/razorpayClient');
+const { verifyCheckoutSignature } = require('../utils/razorpaySignature');
+const { finalizeCapturedPayment } = require('../utils/razorpayFinalizer');
 const { COD_METHOD, ALL_METHODS, PAYMENT_TTL_MS } = require('../utils/paymentConstants');
 
 // DEMO payment simulator. No real payment gateway is contacted and no money moves.
@@ -174,4 +177,49 @@ const createRazorpayOrder = asyncHandler(async (req, res, next) => {
   res.status(created ? 201 : 200).json({ success: true, ...checkoutPayload(payment, order, razorpay.keyId) });
 });
 
-module.exports = { simulatePayment, getPaymentConfig, createRazorpayOrder };
+// POST /api/payment/razorpay/verify
+// { orderId, razorpay_order_id, razorpay_payment_id, razorpay_signature } - what Checkout hands the browser.
+// The signature proves the callback is genuine; the server then ASKS Razorpay for the payment and only
+// a 'captured' payment of exactly the expected amount marks the order paid.
+const verifyRazorpayPayment = asyncHandler(async (req, res, next) => {
+  const { razorpay } = loadPaymentConfig(process.env);
+  if (!razorpay.enabled) return next(new AppError('Online payments are not available', 403));
+  const { orderId, razorpay_order_id: gatewayOrderId, razorpay_payment_id: gatewayPaymentId, razorpay_signature: signature } = req.body;
+  const text = (v, max) => typeof v === 'string' && v.length > 0 && v.length <= max;
+  if (typeof orderId !== 'string' || !/^[0-9a-fA-F]{24}$/.test(orderId)
+    || !text(gatewayOrderId, 100) || !/^pay_[A-Za-z0-9]{1,60}$/.test(gatewayPaymentId || '') || !text(signature, 200)) {
+    return next(new AppError('Invalid payment details', 400));
+  }
+
+  // Only the caller's own payment for that exact order and gateway order.
+  const payment = await Payment.findOne({ gatewayOrderId, order: orderId, user: req.user._id, provider: 'razorpay' });
+  if (!payment) return next(new AppError('Payment not found', 404));
+
+  const genuine = verifyCheckoutSignature({
+    razorpayOrderId: gatewayOrderId, razorpayPaymentId: gatewayPaymentId, signature, keySecret: razorpay.keySecret
+  });
+  if (!genuine) return next(new AppError('Payment verification failed', 400));
+
+  const client = createRazorpayClient({ keyId: razorpay.keyId, keySecret: razorpay.keySecret });
+  const gatewayPayment = await client.fetchPayment(gatewayPaymentId);
+
+  if (gatewayPayment.status !== 'captured') {
+    if (gatewayPayment.status === 'failed') return next(new AppError('The payment did not go through. You can try again.', 409));
+    // authorized / created: not money yet. The webhook (later phase) completes it.
+    if (gatewayPayment.status === 'authorized') {
+      await Payment.updateOne({ _id: payment._id, status: { $in: ['Created', 'Attempted'] } }, { $set: { status: 'Authorized' } });
+    }
+    return res.status(202).json({ success: true, status: 'pending', message: 'Payment is being confirmed' });
+  }
+
+  const result = await finalizeCapturedPayment({ payment, gatewayPayment, signatureVerified: true });
+  if (result.state === 'review') {
+    return res.status(409).json({
+      success: false, status: 'review',
+      message: 'We received your payment but could not complete the order automatically. Our team will contact you; you will not be charged twice.'
+    });
+  }
+  res.status(200).json({ success: true, status: 'paid', order: result.order });
+});
+
+module.exports = { simulatePayment, getPaymentConfig, createRazorpayOrder, verifyRazorpayPayment };
