@@ -76,10 +76,11 @@ describe('transition rules', () => {
     ['Shipped', 'Out for Delivery', 'Delivered', 'Cancelled', 'Expired'].forEach(s => expect(T.customerCanCancel({ orderStatus: s })).toBe(false));
   });
 
-  test('an order paid through a real gateway is not cancellable by this code; demo and legacy ones are', () => {
-    expect(T.customerCanCancel({ orderStatus: 'Placed', paymentStatus: 'Paid', paymentSimulated: false })).toBe(false);
+  test('an order paid through a real gateway can be cancelled too (it is refunded through the gateway)', () => {
+    expect(T.customerCanCancel({ orderStatus: 'Placed', paymentStatus: 'Paid', paymentSimulated: false })).toBe(true);
     expect(T.customerCanCancel({ orderStatus: 'Placed', paymentStatus: 'Paid', paymentSimulated: true })).toBe(true);
     expect(T.customerCanCancel({ orderStatus: 'Placed', paymentStatus: 'Paid' })).toBe(true); // legacy: no flag
+    expect(T.customerCanCancel({ orderStatus: 'Shipped', paymentStatus: 'Paid', paymentSimulated: false })).toBe(false);
   });
 });
 
@@ -164,12 +165,13 @@ describe('customer cancellation', () => {
     expect(stock(p1)).toBe(5);
   });
 
-  test('an order paid through a real gateway is refused (409) and nothing changes', async () => {
+  test('an order paid through a real gateway is cancelled and its stock returned; with no gateway the refund stays pending (never marked Refunded)', async () => {
     const o = await makeOrder({ paymentMethod: 'Razorpay', paymentStatus: 'Paid', paymentSimulated: false });
     const r = await cancel(o);
-    expect(r.error).toMatchObject({ statusCode: 409 });
-    expect(orderOf(o).orderStatus).toBe('Placed');
-    expect(stock(p1)).toBe(3);
+    expect(r.status).toBe(200);
+    expect(r.body).toMatchObject({ refunded: false, refundPending: true });
+    expect(orderOf(o)).toMatchObject({ orderStatus: 'Cancelled', paymentStatus: 'Paid' });
+    expect(stock(p1)).toBe(5);
   });
 
   test('only this order\'s stock moves', async () => {
@@ -304,10 +306,13 @@ describe('admin status updates', () => {
     expect(stock(p1)).toBe(5);
   });
 
-  test('a really-paid online order cannot be cancelled by an admin either (needs a gateway refund)', async () => {
+  test('an admin can cancel a really-paid online order; the refund stays pending without a gateway', async () => {
     const o = await makeOrder({ paymentMethod: 'Razorpay', paymentStatus: 'Paid', paymentSimulated: false });
-    expect((await adminSet(o, 'Cancelled')).error).toMatchObject({ statusCode: 409 });
-    expect(orderOf(o).orderStatus).toBe('Placed');
+    const r = await adminSet(o, 'Cancelled');
+    expect(r.status).toBe(200);
+    expect(r.body).toMatchObject({ refunded: false, refundPending: true });
+    expect(orderOf(o)).toMatchObject({ orderStatus: 'Cancelled', paymentStatus: 'Paid' });
+    expect(stock(p1)).toBe(5);
   });
 
   test('if the customer cancels at the same moment as an admin ships, the admin gets a 409 and the cancel stands', async () => {
