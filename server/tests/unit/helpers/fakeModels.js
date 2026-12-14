@@ -136,6 +136,7 @@ const Order = {
 };
 
 const Payment = {
+  find: filter => query(store.payments, filter),
   create: async doc => {
     if (store.payments.some(p => p.reference === doc.reference)) throw dupError({ reference: 1 });
     if (doc.gatewayOrderId && store.payments.some(p => p.gatewayOrderId === doc.gatewayOrderId)) throw dupError({ gatewayOrderId: 1 });
