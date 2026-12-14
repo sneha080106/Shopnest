@@ -47,6 +47,25 @@ function createRazorpayClient({ keyId, keySecret, fetchImpl = globalThis.fetch, 
       return order;
     },
 
+    // Refunds already made on a payment (looked at BEFORE creating one, so a retry never refunds twice).
+    async fetchPaymentRefunds(paymentId) {
+      if (typeof paymentId !== 'string' || !/^pay_[A-Za-z0-9]{1,60}$/.test(paymentId)) throw new AppError('Invalid payment id', 400);
+      const result = await request('GET', `/payments/${paymentId}/refunds`);
+      if (!result || !Array.isArray(result.items)) throw new AppError('Payment gateway returned an unexpected response', 502);
+      return result.items;
+    },
+
+    // Full refund of a captured payment. amountPaise must be the exact captured amount.
+    async createRefund(paymentId, { amountPaise, receipt, notes }) {
+      if (typeof paymentId !== 'string' || !/^pay_[A-Za-z0-9]{1,60}$/.test(paymentId)) throw new AppError('Invalid payment id', 400);
+      if (!Number.isSafeInteger(amountPaise) || amountPaise <= 0) throw new AppError('Invalid refund amount', 400);
+      const refund = await request('POST', `/payments/${paymentId}/refund`, { amount: amountPaise, receipt, notes });
+      if (!refund || typeof refund.id !== 'string' || refund.payment_id !== paymentId || refund.amount !== amountPaise) {
+        throw new AppError('Payment gateway returned an unexpected response', 502);
+      }
+      return refund;
+    },
+
     // Every payment attempt on one gateway order (used to find a payment whose confirmation we missed).
     async fetchOrderPayments(gatewayOrderId) {
       if (typeof gatewayOrderId !== 'string' || !/^order_[A-Za-z0-9]{1,60}$/.test(gatewayOrderId)) {
