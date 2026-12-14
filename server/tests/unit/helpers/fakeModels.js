@@ -82,7 +82,23 @@ function dupError(keyPattern) {
   return err;
 }
 
+// Minimal stand-in for Order.find(filter).sort(...).limit(n): a thenable resolving to the matches.
+function query(list, filter) {
+  let rows = list.filter(d => matches(d, filter));
+  const q = {
+    sort(spec) {
+      const [[key, dir]] = Object.entries(spec);
+      rows = [...rows].sort((a, b) => (a[key] > b[key] ? 1 : a[key] < b[key] ? -1 : 0) * dir);
+      return q;
+    },
+    limit(n) { rows = rows.slice(0, n); return q; },
+    then(resolve, reject) { return Promise.resolve(rows).then(resolve, reject); }
+  };
+  return q;
+}
+
 const Order = {
+  find: filter => query(store.orders, filter),
   findOne: async filter => store.orders.find(d => matches(d, filter)) || null,
   findById: async id => store.orders.find(d => d._id === String(id)) || null,
   // Atomic like MongoDB's single-document operations (no await between the match and the write).
