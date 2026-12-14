@@ -12,6 +12,7 @@ const { COD_METHOD, ALL_METHODS, RAZORPAY_METHOD, AWAITING_PAYMENT_STATUS, PAYME
 const { expireAwaitingOrder } = require('../utils/awaitingOrders');
 const { loadPaymentConfig } = require('../utils/paymentConfig');
 const AppError = require('../utils/AppError');
+const { getGatewayClient } = require('../utils/gatewayClient');
 const { customerCanCancel } = require('../utils/orderTransitions');
 const { cancelOrder: cancelOrderAndRestock } = require('../utils/orderCancellation');
 const asyncHandler = require('../middleware/asyncHandler');
@@ -418,12 +419,13 @@ const cancelMyOrder = asyncHandler(async (req, res, next) => {
   if (String(order.user) !== String(req.user._id)) {
     return next(new AppError('Not authorized to cancel this order', 403));
   }
-  const result = await cancelOrderAndRestock(order, 'customer');
+  const result = await cancelOrderAndRestock(order, 'customer', { refundClient: getGatewayClient() });
   res.json({
     success: true,
     order: { ...result.order.toObject(), canCancel: false },
     refunded: result.refunded,
-    replay: result.replay
+    replay: result.replay,
+    ...(result.refundPending && { refundPending: true, message: 'Your order is cancelled. The refund is being processed and will be retried automatically; contact support if it does not arrive.' })
   });
 });
 
