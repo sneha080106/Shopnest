@@ -17,7 +17,7 @@ function startPaymentJobs(env = process.env, { run = reconcilePayments, interval
     running = true;
     try {
       const report = await run({ client });
-      if (report.paid || report.recovered || report.expired || report.stockReleased || report.errors) {
+      if (report.paid || report.recovered || report.expired || report.stockReleased || report.refunded || report.errors) {
         console.log('[reconcile]', JSON.stringify(report));
       }
     } catch (err) {
