@@ -47,6 +47,18 @@ function createRazorpayClient({ keyId, keySecret, fetchImpl = globalThis.fetch, 
       return order;
     },
 
+    // Every payment attempt on one gateway order (used to find a payment whose confirmation we missed).
+    async fetchOrderPayments(gatewayOrderId) {
+      if (typeof gatewayOrderId !== 'string' || !/^order_[A-Za-z0-9]{1,60}$/.test(gatewayOrderId)) {
+        throw new AppError('Invalid gateway order id', 400);
+      }
+      const result = await request('GET', `/orders/${gatewayOrderId}/payments`);
+      if (!result || !Array.isArray(result.items)) {
+        throw new AppError('Payment gateway returned an unexpected response', 502);
+      }
+      return result.items;
+    },
+
     // Reads one payment back from Razorpay. The browser's word is never enough: the server asks the
     // gateway what really happened (status, amount, which order) before marking anything paid.
     async fetchPayment(paymentId) {
