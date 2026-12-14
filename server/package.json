@@ -13,7 +13,8 @@
     "test:integration": "jest tests/integration --runInBand",
     "test:all": "jest --runInBand",
     "indexes:check": "node scripts/phase1-indexes.js",
-    "fix:cod-delivered": "node scripts/fix-cod-delivered.js"
+    "fix:cod-delivered": "node scripts/fix-cod-delivered.js",
+    "reconcile:payments": "node scripts/reconcile-payments.js"
   },
   "dependencies": {
     "bcryptjs": "^2.4.3",
