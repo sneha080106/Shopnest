@@ -101,6 +101,10 @@ const paymentSchema = new mongoose.Schema({
   capturedAt: { type: Date },
   refundedAt: { type: Date },
   gatewayRefundId: { type: String },
+  // Refund progress (full refunds only). Requested = a worker claimed it and is calling the gateway;
+  // Accepted = Razorpay created the refund; Failed = the call failed and will be retried.
+  refundStatus: { type: String, enum: ['Requested', 'Accepted', 'Failed'] },
+  refundRequestedAt: { type: Date },
   // Set by server code when something needs a human (amount mismatch, a second capture for one
   // order, late payment with no stock). Never set from a request.
   needsReview: { type: Boolean, default: false },
