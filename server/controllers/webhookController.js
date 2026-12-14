@@ -69,6 +69,19 @@ async function handleEvent(event) {
     await Payment.updateOne({ gatewayOrderId: entity.order_id, provider: 'razorpay', status: { $in: from } }, { $set: { status: next } });
     return { status: 'processed' };
   }
+  if (type === 'refund.failed') {
+    // Razorpay accepted our refund and later could not pay it out. Only a human can fix that (wrong or
+    // closed bank account), so flag it; retrying automatically would just create more failing refunds.
+    const refund = event.payload && event.payload.refund && event.payload.refund.entity;
+    if (!refund || typeof refund.payment_id !== 'string' || !/^pay_[A-Za-z0-9]{1,60}$/.test(refund.payment_id)) {
+      return { status: 'ignored', errorCode: 'malformed_payload' };
+    }
+    await Payment.updateOne(
+      { gatewayPaymentId: refund.payment_id, provider: 'razorpay' },
+      { $set: { needsReview: true, reviewReason: 'refund_failed' } }
+    );
+    return { status: 'processed' };
+  }
   return { status: 'ignored', errorCode: 'unhandled_event' };
 }
 
