@@ -220,6 +220,44 @@ Cancelling an order that was paid online (customer, up to Packed, or admin, up t
 - Only full refunds. Delivered orders are not cancellable, so no refund path exists for returns yet.
 - There is no admin screen for the review list yet, only the API. Not tested against the real Razorpay API or a real database.
 
+### Testing the payment flow for real (local MongoDB + Razorpay test mode)
+
+The unit tests use in-memory fakes. Nothing below has been run by the author of the code: it is the checklist for the first real run.
+
+**1. A local MongoDB.** No replica set is needed (the code uses single-document atomic updates, not transactions). Either install MongoDB Community Server, or with Docker: `docker run -d --name shopnest-mongo -p 27017:27017 mongo:7`.
+
+**2. Database checks** (from `server/`; use throwaway database names for tests):
+
+```bash
+# the real-database tests: indexes, races, the whole online-payment flow, refunds
+MONGO_URI_TEST=mongodb://127.0.0.1:27017/shopnest_test npm run test:integration
+
+# are the indexes the payment code relies on present in your dev database?
+npm run indexes:check
+npm run indexes:check -- --apply --confirm-db=<your database name>   # creates missing ones, never drops
+```
+
+Windows PowerShell: `$env:MONGO_URI_TEST="mongodb://127.0.0.1:27017/shopnest_test"; npm run test:integration`. Read every failure before deciding whether the code or the test is wrong: these tests have never run against a database.
+
+**3. Razorpay test mode.** Create a Razorpay account, switch the dashboard to **Test mode**, and generate test API keys. In `server/.env` (never commit it): `RAZORPAY_ENABLED=true`, `RAZORPAY_KEY_ID=rzp_test_...`, `RAZORPAY_KEY_SECRET=...`, `RAZORPAY_WEBHOOK_SECRET=<a long random string you choose>`.
+
+**4. Webhook from the internet.** Razorpay must reach your laptop: run a tunnel (for example `ngrok http 5000`), then in the dashboard (test mode) add a webhook `https://<tunnel-host>/api/payment/razorpay/webhook` with the same secret and the events `payment.captured`, `order.paid`, `payment.authorized`, `payment.failed`, `refund.failed`.
+
+**5. Walk through these by hand** (start server and client, log in, add something to the cart):
+
+| Try | Expect |
+|---|---|
+| Pay Online, pay with UPI id `success@razorpay` (Razorpay's test UPI) | Success page; order `Placed`/`Paid`; one confirmation email; cart empty |
+| Pay Online, close the window | Checkout shows "Pay for this order" / "Cancel it"; stock stays held |
+| Pay Online, pay with `failure@razorpay` | Error shown inside the window; you can retry there |
+| Pay, then immediately close the tab | Order still becomes Paid via the webhook (check server log / `WebhookEvent`) |
+| In the dashboard, **resend** a delivered webhook | Server answers `200 duplicate`; nothing changes |
+| Start an online order and wait 20+ minutes (or `npm run reconcile:payments` after editing `paymentExpiresAt`) | Order `Expired`, stock back |
+| Cancel a paid online order | Order `Cancelled`, payment `Refunded`; the refund appears in the dashboard (test mode) |
+| Stop the tunnel, pay, restart it | Payment confirmed by the browser step or the reconciler, never lost |
+
+**6. Before going live:** live keys only in the production environment (`NODE_ENV=production` refuses test keys in dev and live keys outside production), `ENABLE_DEMO_PAYMENTS` unset in production, indexes applied to the production database, HTTPS everywhere, `TRUST_PROXY` and `CLIENT_URL` set, secrets rotated (old seed passwords are still in git history), and one real low-value payment plus refund done and checked in the dashboard.
+
 ## Order status rules and cancellation
 
 - Statuses only move forward: Placed → Confirmed → Packed → Shipped → Out for Delivery → Delivered.
