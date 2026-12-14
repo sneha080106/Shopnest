@@ -8,6 +8,9 @@ const slugify = require('slugify');
 const { stringParam, intParam } = require('../utils/requestParams');
 const { ADMIN_SETTABLE, CANCELLED, canAdminTransition, adminNextStatuses } = require('../utils/orderTransitions');
 const { cancelOrder } = require('../utils/orderCancellation');
+const { getGatewayClient } = require('../utils/gatewayClient');
+const { refundPayment } = require('../utils/razorpayRefunds');
+const Payment = require('../models/Payment');
 const { COD_METHOD } = require('../utils/paymentConstants');
 
 const isPlainObject = value => value !== null && typeof value === 'object' && !Array.isArray(value);
@@ -215,8 +218,8 @@ const adminUpdateOrderStatus = asyncHandler(async (req, res, next) => {
 
   if (orderStatus === CANCELLED) {
     // Cancelling also gives the stock back and marks a paid demo payment Refunded.
-    const result = await cancelOrder(order, 'admin');
-    return res.json({ success: true, order: result.order, refunded: result.refunded });
+    const result = await cancelOrder(order, 'admin', { refundClient: getGatewayClient() });
+    return res.json({ success: true, order: result.order, refunded: result.refunded, ...(result.refundPending && { refundPending: true }) });
   }
 
   if (!canAdminTransition(order.orderStatus, orderStatus)) {
@@ -255,3 +258,48 @@ module.exports = {
   pickProductFields,
   PRODUCT_WRITABLE_FIELDS
 };
+
+
+// ---- Payments that need a human (money arrived but the order could not be completed) ----------------
+
+const REFUNDABLE_REVIEW_REASONS = ['paid_after_order_closed', 'second_capture'];
+
+// GET /api/admin/payments/review
+const adminGetReviewPayments = asyncHandler(async (req, res) => {
+  const payments = await Payment.find({ provider: 'razorpay', needsReview: true })
+    .sort({ updatedAt: -1 }).limit(100);
+  res.json({
+    success: true,
+    payments: payments.map(p => ({
+      _id: p._id, order: p.order, user: p.user, amount: p.amount, status: p.status,
+      reviewReason: p.reviewReason, refundStatus: p.refundStatus, gatewayPaymentId: p.gatewayPaymentId,
+      capturedAt: p.capturedAt, refundable: p.status === 'Captured' && REFUNDABLE_REVIEW_REASONS.includes(p.reviewReason)
+    }))
+  });
+});
+
+// POST /api/admin/payments/:id/refund - full refund of a captured payment that is flagged for review.
+// It can never refund the payment that legitimately paid a live order (that is what cancelling is for).
+const adminRefundReviewPayment = asyncHandler(async (req, res, next) => {
+  const id = req.params.id;
+  if (typeof id !== 'string' || !/^[0-9a-fA-F]{24}$/.test(id)) return next(new AppError('Invalid payment id', 400));
+  const payment = await Payment.findOne({ _id: id, provider: 'razorpay' });
+  if (!payment) return next(new AppError('Payment not found', 404));
+  if (payment.status === 'Refunded') return res.json({ success: true, status: 'refunded', replay: true });
+  if (payment.status !== 'Captured' || !payment.needsReview || !REFUNDABLE_REVIEW_REASONS.includes(payment.reviewReason)) {
+    return next(new AppError('This payment is not waiting for a review refund', 409));
+  }
+  const order = await Order.findOne({ _id: payment.order });
+  if (order && order.paymentStatus === 'Paid' && String(order.payment) === String(payment._id)) {
+    return next(new AppError('This payment paid a live order. Cancel the order to refund it.', 409));
+  }
+  const client = getGatewayClient();
+  if (!client) return next(new AppError('Online payments are not enabled, so the refund cannot be sent', 409));
+  const outcome = await refundPayment(payment, { client, reason: 'admin_review_refund' });
+  if (outcome === 'refunded') return res.json({ success: true, status: 'refunded' });
+  if (outcome === 'in_progress') return res.status(202).json({ success: true, status: 'in_progress' });
+  return next(new AppError('The refund could not be sent right now. It will be retried automatically.', 502));
+});
+
+module.exports.adminGetReviewPayments = adminGetReviewPayments;
+module.exports.adminRefundReviewPayment = adminRefundReviewPayment;
