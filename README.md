@@ -191,6 +191,22 @@ The client has no automated tests; the server side is covered by the unit tests.
 - If a worker crashes mid-event, the claim goes stale after 2 minutes and the next delivery takes it over.
 - Local testing needs a public URL (a tunnel such as ngrok) pointed at your local server. Not tested against the real Razorpay yet.
 
+### Online (Razorpay) checkout: the reconciler (expiry and missed payments)
+
+`utils/paymentReconciler.js` is the safety net under the browser verify step and the webhook. Each run:
+
+1. **Finishes captures we recorded but never turned into a paid order** (a crash between the two steps), without calling Razorpay.
+2. **Asks Razorpay** (`GET /orders/:id/payments`) about unpaid online orders older than 5 minutes; a captured payment pays the order through the same finalizer, even after the deadline.
+3. **Expires** orders still unpaid 5 minutes after their 15-minute window (the grace covers a payment started at the last second), gives their stock back once and closes the open payment record.
+4. **Returns stock** for `Expired` orders whose release failed half-way.
+
+It never expires an order it could not check: if Razorpay is unreachable the order is left for the next run. It is safe to run repeatedly and from several instances.
+
+- Inside the server it runs every minute while `RAZORPAY_ENABLED=true` (set `PAYMENT_JOBS=false` to turn the timer off, e.g. if you use a scheduler instead).
+- Or run it by hand / from cron: `npm run reconcile:payments` (prints a JSON report; exit code 1 if any order errored).
+
+Not tested against real MongoDB or the real Razorpay API.
+
 ## Order status rules and cancellation
 
 - Statuses only move forward: Placed → Confirmed → Packed → Shipped → Out for Delivery → Delivered.
