@@ -12,6 +12,7 @@
 const Order = require('../models/Order');
 const Product = require('../models/Product');
 const AppError = require('./AppError');
+const { refundOrderPayment } = require('./razorpayRefunds');
 const { CANCELLED, CUSTOMER_CANCELLABLE, ADMIN_CANCELLABLE, hasRealPayment } = require('./orderTransitions');
 
 // Returns the stock of every item to the shop, once. Safe to call repeatedly.
@@ -43,14 +44,25 @@ async function releaseOrderStock(order) {
   return true;
 }
 
-// actor: 'customer' | 'admin'. Returns { order, replay, refunded }.
-async function cancelOrder(order, actor) {
+// Gateway refund for an order that is already Cancelled but whose real payment is still 'Paid'.
+// Never throws for a gateway problem: the order stays cancelled, the refund is retried by the reconciler.
+async function refundCancelledOrder(order, refundClient, actor) {
+  const outcome = await refundOrderPayment(order, { client: refundClient, reason: `cancelled_by_${actor}` });
+  const fresh = await Order.findById(order._id);
+  return { order: fresh, refunded: fresh.paymentStatus === 'Refunded', refundPending: outcome !== 'refunded' };
+}
+
+// actor: 'customer' | 'admin'. refundClient: a gateway client (or null when online payments are off).
+// Returns { order, replay, refunded, refundPending }.
+async function cancelOrder(order, actor, { refundClient = null } = {}) {
   const allowed = actor === 'admin' ? ADMIN_CANCELLABLE : CUSTOMER_CANCELLABLE;
 
   // Already cancelled (a retry, or an earlier attempt that stopped before the stock came back):
   // make sure the stock is back and report success.
   if (order.orderStatus === CANCELLED) {
     await releaseOrderStock(order);
+    // A real online payment whose refund has not gone through yet: this retry finishes it.
+    if (hasRealPayment(order)) return { ...(await refundCancelledOrder(order, refundClient, actor)), replay: true };
     return { order: await Order.findById(order._id), replay: true, refunded: order.paymentStatus === 'Refunded' };
   }
   if (!allowed.includes(order.orderStatus)) {
@@ -61,9 +73,7 @@ async function cancelOrder(order, actor) {
       400
     );
   }
-  if (hasRealPayment(order)) {
-    throw new AppError('This order was paid online and needs a gateway refund, which is not available yet. Please contact support.', 409);
-  }
+  if (hasRealPayment(order)) return cancelPaidOnlineOrder(order, actor, allowed, refundClient);
 
   // A paid (demo) order is marked Refunded; anything else keeps its payment status.
   const wasPaid = order.paymentStatus === 'Paid';
@@ -89,6 +99,26 @@ async function cancelOrder(order, actor) {
 
   await releaseOrderStock(claimed);
   return { order: await Order.findById(order._id), replay: false, refunded: wasPaid };
+}
+
+// Cancel an order that was really paid online: cancel + stock back first (atomic), then the refund.
+// paymentStatus stays 'Paid' until Razorpay has accepted the refund, so a failed refund is never hidden.
+async function cancelPaidOnlineOrder(order, actor, allowed, refundClient) {
+  const claimed = await Order.findOneAndUpdate(
+    { _id: order._id, orderStatus: { $in: allowed }, paymentStatus: 'Paid', paymentSimulated: false },
+    { $set: { orderStatus: CANCELLED, cancelledAt: new Date(), cancelledBy: actor } },
+    { new: true }
+  );
+  if (!claimed) {
+    const current = await Order.findById(order._id);
+    if (current && current.orderStatus === CANCELLED) {
+      await releaseOrderStock(current);
+      return { ...(await refundCancelledOrder(current, refundClient, actor)), replay: true };
+    }
+    throw new AppError('The order was just updated. Please refresh and try again.', 409);
+  }
+  await releaseOrderStock(claimed);
+  return { ...(await refundCancelledOrder(claimed, refundClient, actor)), replay: false };
 }
 
 module.exports = { cancelOrder, releaseOrderStock };
