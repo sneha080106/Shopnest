@@ -163,9 +163,9 @@ Real card/UPI payments are being built in phases. So far (all behind `RAZORPAY_E
 
 Responses: `200 paid`, `202 pending` (authorized / not captured yet), `409` for a failed payment, or `409 review` when money arrived but the order cannot be completed.
 
-A payment that cannot be honoured is **never silently accepted or dropped**. It is stored with `needsReview: true` and a `reviewReason`: `gateway_mismatch` (wrong amount/currency/order), `paid_after_order_closed` (order already expired or cancelled; money is recorded as Captured and still needs a refund), or `second_capture` (another payment already paid this order). Verifying twice, or two requests at once, pays the order only once. The same finalizer will be reused by the webhook phase.
+A payment that cannot be honoured is **never silently accepted or dropped**. It is stored with `needsReview: true` and a `reviewReason`: `gateway_mismatch` (wrong amount/currency/order), `paid_after_order_closed` (order already expired or cancelled; money is recorded as Captured and still needs a refund), or `second_capture` (another payment already paid this order). Verifying twice, or two requests at once, pays the order only once. The webhook uses the same finalizer.
 
-Not yet built: webhooks, automatic refunds, the expiry job. Tested with a fake gateway, not the real Razorpay API.
+Tested with a fake gateway, not the real Razorpay API.
 
 ### Online (Razorpay) checkout: the Checkout page
 
@@ -207,6 +207,19 @@ It never expires an order it could not check: if Razorpay is unreachable the ord
 
 Not tested against real MongoDB or the real Razorpay API.
 
+### Online (Razorpay) checkout: cancelling and refunds
+
+Cancelling an order that was paid online (customer, up to Packed, or admin, up to Delivered) now cancels it, returns the stock, and sends a **full refund** through Razorpay.
+
+- The order is cancelled first; its payment status stays `Paid` until Razorpay has **accepted** the refund, so a refund that did not go through is never shown as done. The response then carries `refundPending: true` and the order page tells the customer it will be retried automatically.
+- Before creating a refund the server asks Razorpay which refunds the payment already has. A full-amount refund that has not failed is adopted, so a retry after a crash or timeout can never refund twice. One claim per payment, stale claims (2 min) are taken over.
+- The reconciler (every minute, or `npm run reconcile:payments`) retries every cancelled-but-still-`Paid` order and every abandoned claim.
+- If Razorpay is switched off the order is still cancelled and the refund waits until it is switched on again.
+- Money that arrived for an order that could not be completed (`needsReview`): `GET /api/admin/payments/review` lists them, `POST /api/admin/payments/:id/refund` refunds a `paid_after_order_closed` or `second_capture` payment in full. It refuses the payment that paid a live order (cancel that order instead).
+- Razorpay's `refund.failed` webhook flags the payment `refund_failed` for a human (typically a closed bank account); it is not retried automatically, which would only create more failing refunds. `gateway_mismatch` payments (wrong amount) are never auto-refunded: handle them in the Razorpay dashboard.
+- Only full refunds. Delivered orders are not cancellable, so no refund path exists for returns yet.
+- There is no admin screen for the review list yet, only the API. Not tested against the real Razorpay API or a real database.
+
 ## Order status rules and cancellation
 
 - Statuses only move forward: Placed → Confirmed → Packed → Shipped → Out for Delivery → Delivered.
@@ -219,7 +232,7 @@ Not tested against real MongoDB or the real Razorpay API.
   cancel finishes the job.
 - Status changes are compare-and-set: if a customer cancels at the same moment an admin ships, one of
   them wins and the other gets a "refresh and try again" (409) instead of silently overwriting.
-- An order paid through a real gateway cannot be cancelled by this code until gateway refunds exist.
+- An order paid through a real gateway is cancelled the same way and refunded through Razorpay (see "cancelling and refunds" above); a demo-paid order is simply marked Refunded.
 - A Cash on Delivery order is marked `Paid` (with a paid date) at the same moment it is marked `Delivered`, in one atomic update. Cancelled COD orders stay `Pending`. COD orders delivered *before* this change keep their old `Pending` status and need a one-off database fix.
 
 ## Demo payment
