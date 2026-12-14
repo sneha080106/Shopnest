@@ -6,7 +6,9 @@ const {
   adminDeleteProduct,
   adminGetOrders,
   adminUpdateOrderStatus,
-  adminGetUsers
+  adminGetUsers,
+  adminGetReviewPayments,
+  adminRefundReviewPayment
 } = require('../controllers/adminController');
 const {
   adminGetCategories,
@@ -28,6 +30,9 @@ router.get('/orders', adminGetOrders);
 router.put('/orders/:id/status', adminUpdateOrderStatus);
 
 router.get('/users', adminGetUsers);
+
+router.get('/payments/review', adminGetReviewPayments);
+router.post('/payments/:id/refund', adminRefundReviewPayment);
 
 router.get('/categories', adminGetCategories);
 router.post('/categories', adminCreateCategory);
