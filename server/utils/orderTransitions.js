@@ -16,8 +16,8 @@ const ADMIN_CANCELLABLE = [AWAITING_PAYMENT, ...FLOW.slice(0, -1)]; // everythin
 // Statuses an admin may ask for (Awaiting Payment / Expired are set by the system only).
 const ADMIN_SETTABLE = [...FLOW, CANCELLED];
 
-// A payment that really moved money (not the demo simulator) must be refunded through the gateway,
-// which does not exist yet - so such an order cannot be cancelled by this code.
+// A payment that really moved money (not the demo simulator) is refunded through the gateway
+// (utils/razorpayRefunds.js) when the order is cancelled; demo payments are just marked Refunded.
 const hasRealPayment = order => order.paymentStatus === 'Paid' && order.paymentSimulated === false;
 
 function adminNextStatuses(from) {
@@ -29,7 +29,7 @@ function adminNextStatuses(from) {
 }
 
 const canAdminTransition = (from, to) => adminNextStatuses(from).includes(to);
-const customerCanCancel = order => CUSTOMER_CANCELLABLE.includes(order.orderStatus) && !hasRealPayment(order);
+const customerCanCancel = order => CUSTOMER_CANCELLABLE.includes(order.orderStatus);
 
 module.exports = {
   FLOW, CANCELLED, AWAITING_PAYMENT, CUSTOMER_CANCELLABLE, ADMIN_CANCELLABLE, ADMIN_SETTABLE,
