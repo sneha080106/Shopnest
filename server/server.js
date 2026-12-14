@@ -18,6 +18,7 @@ const cartRoutes = require('./routes/cartRoutes');
 const addressRoutes = require('./routes/addressRoutes');
 const orderRoutes = require('./routes/orderRoutes');
 const paymentRoutes = require('./routes/paymentRoutes');
+const { startPaymentJobs } = require('./utils/paymentJobs');
 const webhookRoutes = require('./routes/webhookRoutes');
 const adminRoutes = require('./routes/adminRoutes');
 
@@ -97,6 +98,7 @@ app.use(errorHandler);
 
 const PORT = process.env.PORT || 5000;
 let server;
+let paymentJobs = null;
 
 async function start() {
   registerProcessHandlers(); // log (safely) and exit on a crash so the host restarts a clean process
@@ -106,6 +108,7 @@ async function start() {
   const clientUrlProblem = clientUrlWarning(process.env);
   if (clientUrlProblem) console.warn(clientUrlProblem);
   await connectDB();
+  paymentJobs = startPaymentJobs(process.env);
   server = app.listen(PORT, () => {
     console.log(`ShopNest server running on port ${PORT} [${process.env.NODE_ENV || 'development'}]`);
   });
@@ -115,6 +118,7 @@ async function start() {
 // requests and close the DB connection cleanly instead of dropping connections mid-request.
 async function shutdown(signal) {
   console.log(`${signal} received, shutting down gracefully…`);
+  if (paymentJobs) paymentJobs.stop();
   if (server) {
     await new Promise(resolve => server.close(resolve));
   }
