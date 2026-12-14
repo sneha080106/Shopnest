@@ -28,8 +28,10 @@ export default function OrderDetails() {
       const res = await api.put(`/orders/${id}/cancel`);
       setOrder(res.data.order);
       showToast(res.data.refunded
-        ? 'Order cancelled. The payment has been marked as refunded.'
-        : 'Order cancelled.');
+        ? 'Order cancelled. Your payment has been refunded.'
+        : res.data.refundPending
+          ? res.data.message
+          : 'Order cancelled.');
     } catch (err) {
       showToast(getErrorMessage(err), 'error');
       // The order may have moved on (e.g. just shipped): reload so the page shows the truth.
