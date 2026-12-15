@@ -1,0 +1,40 @@
+name: Real-database tests (manual)
+
+# Runs only when you press "Run workflow" (GitHub -> Actions -> this workflow). It never runs on its own,
+# so a failure here can never turn the main CI red. These tests have not been run against a database
+# before: read any failure before deciding whether the code or the test is wrong.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  server-integration:
+    name: Server tests against a real MongoDB
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: server
+    services:
+      mongo:
+        image: mongo:7
+        ports:
+          - 27017:27017
+        options: >-
+          --health-cmd "mongosh --quiet --eval 'db.runCommand({ ping: 1 }).ok'"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    env:
+      # A throwaway database inside the job's own container; the tests drop it when they finish.
+      MONGO_URI_TEST: mongodb://127.0.0.1:27017/shopnest_ci
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: server/package-lock.json
+      - run: npm ci
+      - run: npm run test:integration
