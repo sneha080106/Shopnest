@@ -258,6 +258,17 @@ Windows PowerShell: `$env:MONGO_URI_TEST="mongodb://127.0.0.1:27017/shopnest_tes
 
 **6. Before going live:** live keys only in the production environment (`NODE_ENV=production` refuses test keys in dev and live keys outside production), `ENABLE_DEMO_PAYMENTS` unset in production, indexes applied to the production database, HTTPS everywhere, `TRUST_PROXY` and `CLIENT_URL` set, secrets rotated (old seed passwords are still in git history), and one real low-value payment plus refund done and checked in the dashboard.
 
+### Continuous integration
+
+`.github/workflows/ci.yml` runs on every push to `main` and every pull request (GitHub -> Actions tab):
+
+1. **Server unit tests** (`npm test`).
+2. **Client build** (`npm run build`).
+
+`.github/workflows/integration.yml` runs the **real-database tests** (`npm run test:integration`, with a `mongo:7` service container) only when you start it by hand: Actions -> "Real-database tests (manual)" -> Run workflow. It never runs automatically, so it cannot break the main checks. These tests have never run before the first manual run, so a red result may be a bug in the code or in the test: open the failed step and read the message. Once it passes, add `push`/`pull_request` triggers to make it automatic.
+
+Not covered by CI: anything that needs real Razorpay (test-mode keys and a public webhook URL), see "Testing the payment flow for real".
+
 ## Order status rules and cancellation
 
 - Statuses only move forward: Placed → Confirmed → Packed → Shipped → Out for Delivery → Delivered.
