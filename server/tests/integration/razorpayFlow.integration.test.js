@@ -152,7 +152,14 @@ describeIfDb('Razorpay flow against a real MongoDB', () => {
     const results = await Promise.all([1, 2, 3, 4, 5].map(() => startOrder('req-parallel1')));
     expect(await Order.countDocuments()).toBe(1);
     expect(await stock()).toBe(3);
-    expect(results.every(r => [200, 201, 409].includes(r.status))).toBe(true);
+    // Duplicates may be answered with the original order (200/201), "already awaiting" (409), or - because
+    // the parallel attempts briefly hold stock at the same time - "Only N left in stock" (400). All are
+    // harmless; what matters (checked above) is one order and one reservation, and no stock left stuck.
+    for (const r of results) {
+      expect([200, 201, 400, 409]).toContain(r.status);
+      if (r.status === 400) expect(r.body.message).toMatch(/in stock/);
+    }
+    expect(results.some(r => r.status === 201)).toBe(true);
   });
 
   test('gateway order: parallel calls give ONE open payment and the same Razorpay order', async () => {
