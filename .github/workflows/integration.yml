@@ -37,4 +37,6 @@ jobs:
           cache: npm
           cache-dependency-path: server/package-lock.json
       - run: npm ci
-      - run: npm run test:integration
+      # --silent hides the app's own log lines; --verbose lists every test with a tick or cross, so a
+      # failure is easy to find in the log.
+      - run: npm run test:integration -- --silent --verbose
